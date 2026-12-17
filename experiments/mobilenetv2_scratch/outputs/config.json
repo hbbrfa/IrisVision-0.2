@@ -1,0 +1,40 @@
+{
+  "model_version": "MobileNetV2-scratch-v1.0.0",
+  "architecture": "mobilenet_v2",
+  "pretrained": false,
+  "weights": null,
+  "num_classes": 4,
+  "class_to_idx": {
+    "cataract": 0,
+    "diabetic_retinopathy": 1,
+    "glaucoma": 2,
+    "normal": 3
+  },
+  "srs_label_map": {
+    "cataract": "KATARAK",
+    "diabetic_retinopathy": "DR",
+    "glaucoma": "GLAUKOMA",
+    "normal": "NORMAL"
+  },
+  "input_size": 224,
+  "train_mean": [
+    0.5773,
+    0.3808,
+    0.2381
+  ],
+  "train_std": [
+    0.3007,
+    0.2228,
+    0.2011
+  ],
+  "seed": 42,
+  "batch_size": 32,
+  "max_epochs": 60,
+  "patience": 12,
+  "optimizer": "AdamW",
+  "lr": 0.001,
+  "weight_decay": 0.0001,
+  "label_smoothing": 0.05,
+  "scheduler": "CosineAnnealingLR",
+  "device": "cuda"
+}

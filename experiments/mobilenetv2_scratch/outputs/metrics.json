@@ -1,0 +1,282 @@
+{
+  "model_version": "MobileNetV2-scratch-v1.0.0",
+  "checkpoint_sha256": "24e1d7e32239730c93ea434e7d5140406102f7e134254cfcb6fba0f0bcaaa2f9",
+  "best_epoch": 26,
+  "best_val_macro_f1": 0.8966,
+  "best_val_acc": 0.8841,
+  "test_total_samples": 446,
+  "test_accuracy": 0.8565,
+  "test_classification_report": {
+    "KATARAK": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 55.0
+    },
+    "DR": {
+      "precision": 0.9797297297297297,
+      "recall": 0.9539473684210527,
+      "f1-score": 0.9666666666666667,
+      "support": 152.0
+    },
+    "GLAUKOMA": {
+      "precision": 0.8571428571428571,
+      "recall": 0.6617647058823529,
+      "f1-score": 0.7468879668049793,
+      "support": 136.0
+    },
+    "NORMAL": {
+      "precision": 0.6666666666666666,
+      "recall": 0.8932038834951457,
+      "f1-score": 0.7634854771784232,
+      "support": 103.0
+    },
+    "accuracy": 0.8565022421524664,
+    "macro avg": {
+      "precision": 0.8758848133848134,
+      "recall": 0.8772289894496378,
+      "f1-score": 0.8692600276625173,
+      "support": 446.0
+    },
+    "weighted avg": {
+      "precision": 0.8725493590964443,
+      "recall": 0.8565022421524664,
+      "f1-score": 0.8568365492560271,
+      "support": 446.0
+    }
+  },
+  "test_confusion_matrix": [
+    [
+      55,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      145,
+      5,
+      2
+    ],
+    [
+      0,
+      2,
+      90,
+      44
+    ],
+    [
+      0,
+      1,
+      10,
+      92
+    ]
+  ],
+  "test_non_aug_samples": 430,
+  "test_non_aug_accuracy": 0.8512,
+  "test_non_aug_report": {
+    "KATARAK": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 39.0
+    },
+    "DR": {
+      "precision": 0.9797297297297297,
+      "recall": 0.9539473684210527,
+      "f1-score": 0.9666666666666667,
+      "support": 152.0
+    },
+    "GLAUKOMA": {
+      "precision": 0.8571428571428571,
+      "recall": 0.6617647058823529,
+      "f1-score": 0.7468879668049793,
+      "support": 136.0
+    },
+    "NORMAL": {
+      "precision": 0.6666666666666666,
+      "recall": 0.8932038834951457,
+      "f1-score": 0.7634854771784232,
+      "support": 103.0
+    },
+    "accuracy": 0.8511627906976744,
+    "macro avg": {
+      "precision": 0.8758848133848134,
+      "recall": 0.8772289894496378,
+      "f1-score": 0.8692600276625173,
+      "support": 430.0
+    },
+    "weighted avg": {
+      "precision": 0.8678070096674747,
+      "recall": 0.8511627906976744,
+      "f1-score": 0.8515095371353212,
+      "support": 430.0
+    }
+  },
+  "cpu_inference_plus_gradcam_latency_ms": {
+    "mean": 172.11,
+    "max": 270.91,
+    "min": 149.24
+  },
+  "gradcam_samples": [
+    {
+      "file": "104.jpg",
+      "true_label": "KATARAK",
+      "pred_label": "KATARAK",
+      "confidence": 0.9717,
+      "cpu_latency_ms": 270.91,
+      "gradcam_file": "KATARAK_01_pred_KATARAK.png"
+    },
+    {
+      "file": "120.jpg",
+      "true_label": "KATARAK",
+      "pred_label": "KATARAK",
+      "confidence": 0.9736,
+      "cpu_latency_ms": 175.71,
+      "gradcam_file": "KATARAK_02_pred_KATARAK.png"
+    },
+    {
+      "file": "123.jpg",
+      "true_label": "KATARAK",
+      "pred_label": "KATARAK",
+      "confidence": 0.9792,
+      "cpu_latency_ms": 163.57,
+      "gradcam_file": "KATARAK_03_pred_KATARAK.png"
+    },
+    {
+      "file": "126.jpeg",
+      "true_label": "KATARAK",
+      "pred_label": "KATARAK",
+      "confidence": 0.7576,
+      "cpu_latency_ms": 193.31,
+      "gradcam_file": "KATARAK_04_pred_KATARAK.png"
+    },
+    {
+      "file": "129.jpg",
+      "true_label": "KATARAK",
+      "pred_label": "KATARAK",
+      "confidence": 0.9781,
+      "cpu_latency_ms": 180.07,
+      "gradcam_file": "KATARAK_05_pred_KATARAK.png"
+    },
+    {
+      "file": "DR1.jpg",
+      "true_label": "DR",
+      "pred_label": "DR",
+      "confidence": 0.9683,
+      "cpu_latency_ms": 169.36,
+      "gradcam_file": "DR_01_pred_DR.png"
+    },
+    {
+      "file": "DR1008.jpg",
+      "true_label": "DR",
+      "pred_label": "DR",
+      "confidence": 0.9617,
+      "cpu_latency_ms": 170.92,
+      "gradcam_file": "DR_02_pred_DR.png"
+    },
+    {
+      "file": "DR1009.jpg",
+      "true_label": "DR",
+      "pred_label": "DR",
+      "confidence": 0.9359,
+      "cpu_latency_ms": 175.62,
+      "gradcam_file": "DR_03_pred_DR.png"
+    },
+    {
+      "file": "DR1034.jpg",
+      "true_label": "DR",
+      "pred_label": "DR",
+      "confidence": 0.9313,
+      "cpu_latency_ms": 166.19,
+      "gradcam_file": "DR_04_pred_DR.png"
+    },
+    {
+      "file": "DR1043.jpg",
+      "true_label": "DR",
+      "pred_label": "DR",
+      "confidence": 0.9694,
+      "cpu_latency_ms": 172.95,
+      "gradcam_file": "DR_05_pred_DR.png"
+    },
+    {
+      "file": "Glaucoma1046.jpg",
+      "true_label": "GLAUKOMA",
+      "pred_label": "NORMAL",
+      "confidence": 0.5736,
+      "cpu_latency_ms": 166.66,
+      "gradcam_file": "GLAUKOMA_01_pred_NORMAL.png"
+    },
+    {
+      "file": "Glaucoma1050.jpg",
+      "true_label": "GLAUKOMA",
+      "pred_label": "NORMAL",
+      "confidence": 0.7397,
+      "cpu_latency_ms": 171.89,
+      "gradcam_file": "GLAUKOMA_02_pred_NORMAL.png"
+    },
+    {
+      "file": "Glaucoma1054.jpg",
+      "true_label": "GLAUKOMA",
+      "pred_label": "GLAUKOMA",
+      "confidence": 0.8416,
+      "cpu_latency_ms": 171.87,
+      "gradcam_file": "GLAUKOMA_03_pred_GLAUKOMA.png"
+    },
+    {
+      "file": "Glaucoma1058.jpg",
+      "true_label": "GLAUKOMA",
+      "pred_label": "GLAUKOMA",
+      "confidence": 0.5861,
+      "cpu_latency_ms": 153.94,
+      "gradcam_file": "GLAUKOMA_04_pred_GLAUKOMA.png"
+    },
+    {
+      "file": "Glaucoma1074.jpg",
+      "true_label": "GLAUKOMA",
+      "pred_label": "GLAUKOMA",
+      "confidence": 0.9232,
+      "cpu_latency_ms": 164.42,
+      "gradcam_file": "GLAUKOMA_05_pred_GLAUKOMA.png"
+    },
+    {
+      "file": "Healthy1.jpg",
+      "true_label": "NORMAL",
+      "pred_label": "NORMAL",
+      "confidence": 0.8761,
+      "cpu_latency_ms": 149.24,
+      "gradcam_file": "NORMAL_01_pred_NORMAL.png"
+    },
+    {
+      "file": "Healthy100.jpg",
+      "true_label": "NORMAL",
+      "pred_label": "NORMAL",
+      "confidence": 0.73,
+      "cpu_latency_ms": 156.4,
+      "gradcam_file": "NORMAL_02_pred_NORMAL.png"
+    },
+    {
+      "file": "Healthy1012.jpg",
+      "true_label": "NORMAL",
+      "pred_label": "NORMAL",
+      "confidence": 0.8014,
+      "cpu_latency_ms": 149.81,
+      "gradcam_file": "NORMAL_03_pred_NORMAL.png"
+    },
+    {
+      "file": "Healthy119.jpg",
+      "true_label": "NORMAL",
+      "pred_label": "NORMAL",
+      "confidence": 0.8442,
+      "cpu_latency_ms": 166.3,
+      "gradcam_file": "NORMAL_04_pred_NORMAL.png"
+    },
+    {
+      "file": "Healthy120.jpg",
+      "true_label": "NORMAL",
+      "pred_label": "NORMAL",
+      "confidence": 0.791,
+      "cpu_latency_ms": 153.15,
+      "gradcam_file": "NORMAL_05_pred_NORMAL.png"
+    }
+  ]
+}
