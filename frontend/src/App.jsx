@@ -1,148 +1,49 @@
-import React, { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { apiRequest } from "./api/client";
-import Layout from "./components/Layout";
-import ActivityLogsPage from "./pages/ActivityLogsPage";
-import AdminFaskesPage from "./pages/AdminFaskesPage";
-import LoginPage from "./pages/LoginPage";
-import ProfilePage from "./pages/ProfilePage";
-import QueuePage from "./pages/QueuePage";
-import ReferralPreviewPage from "./pages/ReferralPreviewPage";
-import ScreeningStep1Page from "./pages/ScreeningStep1Page";
-import ScreeningStep2Page from "./pages/ScreeningStep2Page";
-import ScreeningSummaryPage from "./pages/ScreeningSummaryPage";
+import { Navigate, Route, Routes } from 'react-router-dom'
+import Layout from './components/Layout.jsx'
+import { useAuth } from './auth.jsx'
+import Login from './pages/Login.jsx'
+import Queue from './pages/Queue.jsx'
+import NewScreening from './pages/NewScreening.jsx'
+import UploadFundus from './pages/UploadFundus.jsx'
+import ScreeningDetail from './pages/ScreeningDetail.jsx'
+import Letter from './pages/Letter.jsx'
+import Letters from './pages/Letters.jsx'
+import Profile from './pages/Profile.jsx'
+import Admin from './pages/Admin.jsx'
+import Logs from './pages/Logs.jsx'
+import NotFound from './pages/NotFound.jsx'
+
+const STAFF = ['petugas', 'dokter']
+const home = (u) => (u.role === 'admin' ? '/admin' : '/')
+
+function Protected({ roles, children }) {
+  const { user, ready } = useAuth()
+  if (!ready) return null
+  if (!user) return <Navigate to="/login" replace />
+  if (roles && !roles.includes(user.role)) return <Navigate to={home(user)} replace />
+  return children
+}
 
 export default function App() {
-  const [faskes, setFaskes] = useState(null);
-  const [user, setUser] = useState(null);
-  const [booting, setBooting] = useState(true);
-
-  async function refreshBootstrap() {
-    try {
-      const f = await apiRequest("/faskes");
-      setFaskes(f);
-    } catch {
-      setFaskes({ setup_required: false, nama_faskes: "IrisVision AI", zona_waktu: "Asia/Jakarta" });
-    }
-    try {
-      const me = await apiRequest("/me");
-      setUser(me);
-    } catch {
-      setUser(null);
-    }
-    setBooting(false);
-  }
-
-  useEffect(() => {
-    refreshBootstrap();
-  }, []);
-
-  if (booting) {
-    return <div style={{ padding: 40, textAlign: "center" }}>Memuat IrisVision AI...</div>;
-  }
-
-  if (!user) {
-    return (
-      <BrowserRouter>
-        <Routes>
-          <Route
-            path="*"
-            element={
-              <LoginPage
-                faskes={faskes}
-                onLoginSuccess={(u) => setUser(u)}
-                onSetupComplete={refreshBootstrap}
-              />
-            }
-          />
-        </Routes>
-      </BrowserRouter>
-    );
-  }
-
-  const isAdmin = user.role === "admin";
-  const isClinical = user.role === "petugas" || user.role === "dokter";
-
+  const { user } = useAuth()
+  const only = (roles, el) => <Protected roles={roles}>{el}</Protected>
   return (
-    <BrowserRouter>
-      <Routes>
-        {isClinical && (
-          <>
-            <Route
-              path="/"
-              element={
-                <Layout user={user} faskes={faskes} title="Antrian & Riwayat Screening" onLogout={() => setUser(null)}>
-                  <QueuePage user={user} faskes={faskes} />
-                </Layout>
-              }
-            />
-            <Route
-              path="/screenings/new"
-              element={
-                <Layout user={user} faskes={faskes} title="Screening Baru — Pasien & Anamnesis" onLogout={() => setUser(null)}>
-                  <ScreeningStep1Page faskes={faskes} />
-                </Layout>
-              }
-            />
-            <Route
-              path="/screenings/:id/upload"
-              element={
-                <Layout user={user} faskes={faskes} title="Screening Baru — Foto Fundus & Analisis" onLogout={() => setUser(null)}>
-                  <ScreeningStep2Page />
-                </Layout>
-              }
-            />
-            <Route
-              path="/screenings/:id"
-              element={
-                <Layout user={user} faskes={faskes} title="Ringkasan Pasien & Verifikasi Dokter" onLogout={() => setUser(null)}>
-                  <ScreeningSummaryPage user={user} faskes={faskes} />
-                </Layout>
-              }
-            />
-            <Route
-              path="/screenings/:id/referral"
-              element={
-                <Layout user={user} faskes={faskes} title="Pratinjau Surat Rujukan & Ringkasan" onLogout={() => setUser(null)}>
-                  <ReferralPreviewPage faskes={faskes} />
-                </Layout>
-              }
-            />
-          </>
-        )}
-
-        {isAdmin && (
-          <>
-            <Route
-              path="/admin"
-              element={
-                <Layout user={user} faskes={faskes} title="Administrasi Faskes" onLogout={() => setUser(null)}>
-                  <AdminFaskesPage user={user} onFaskesUpdated={(f) => setFaskes({ ...faskes, ...f })} />
-                </Layout>
-              }
-            />
-            <Route
-              path="/admin/logs"
-              element={
-                <Layout user={user} faskes={faskes} title="Log Aktivitas Sistem" onLogout={() => setUser(null)}>
-                  <ActivityLogsPage faskes={faskes} />
-                </Layout>
-              }
-            />
-          </>
-        )}
-
-        <Route
-          path="/profile"
-          element={
-            <Layout user={user} faskes={faskes} title="Profil Pengguna & Keamanan Akun" onLogout={() => setUser(null)}>
-              <ProfilePage user={user} faskes={faskes} onUserUpdated={(u) => setUser(u)} />
-            </Layout>
-          }
-        />
-
-        <Route path="*" element={<Navigate to={isAdmin ? "/admin" : "/"} replace />} />
-      </Routes>
-    </BrowserRouter>
-  );
+    <Routes>
+      <Route path="/login" element={user ? <Navigate to={home(user)} replace /> : <Login />} />
+      <Route element={<Protected><Layout /></Protected>}>
+        <Route path="/" element={only(STAFF, <Queue />)} />
+        <Route path="/verifikasi" element={only(['dokter'], <Queue mode="verifikasi" />)} />
+        <Route path="/surat" element={only(STAFF, <Letters />)} />
+        <Route path="/baru" element={only(STAFF, <NewScreening />)} />
+        <Route path="/baru/:id" element={only(STAFF, <NewScreening />)} />
+        <Route path="/baru/:id/foto" element={only(STAFF, <UploadFundus />)} />
+        <Route path="/screening/:id" element={only(STAFF, <ScreeningDetail />)} />
+        <Route path="/screening/:id/surat" element={only(STAFF, <Letter />)} />
+        <Route path="/profil" element={<Profile />} />
+        <Route path="/admin" element={only(['admin'], <Admin />)} />
+        <Route path="/admin/logs" element={only(['admin'], <Logs />)} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  )
 }

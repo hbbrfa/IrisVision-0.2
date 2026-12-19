@@ -1,0 +1,23 @@
+/* F8: responsif (>=768px), aksesibilitas dasar */
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:-999px;top:0;background:#0f766e;color:#fff;padding:8px 14px;z-index:100;border-radius:0 0 8px 0}
+.skip:focus{left:0}
+:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+.btn:focus-visible,.inp:focus-visible,select:focus-visible{outline:3px solid #2563eb;outline-offset:1px}
+.menu-btn{display:none;border:1px solid #d3dce6;background:#fff;border-radius:10px;padding:8px 10px;cursor:pointer;font-size:18px}
+.nav a{text-decoration:none}
+.seg button[role="tab"][disabled]{cursor:not-allowed}
+@media (max-width:1000px){
+  .menu-btn{display:inline-flex}
+  .side{display:none}
+  .side.open{display:block;position:fixed;z-index:60;left:0;top:0;bottom:0;width:260px;box-shadow:0 0 0 100vmax rgba(15,31,51,.35);overflow:auto}
+  .grid.g21,.grid.g2,.grid.g4{grid-template-columns:1fr !important}
+  .top{flex-wrap:wrap;gap:8px}
+}
+@media (max-width:768px){
+  .page{padding:14px}
+  .usr b{display:none}
+  .steps{flex-direction:column}
+  table.t{min-width:640px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
