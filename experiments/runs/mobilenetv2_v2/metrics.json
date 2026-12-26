@@ -1,0 +1,152 @@
+{
+  "evaluated_at": "2026-12-25T12:18:59",
+  "model_version": "MobileNetV2-tl-v2.0",
+  "architecture": "mobilenet_v2",
+  "checkpoint_path": "experiments/runs/mobilenetv2_v2/best_model.pt",
+  "checkpoint_size_mb": 8.73,
+  "total_parameters": 2228996,
+  "best_epoch": 12,
+  "best_val_macro_f1": 0.628748,
+  "best_val_acc": 0.680054,
+  "gold_test_metrics": {
+    "test_samples": 2067,
+    "test_accuracy": 0.712627,
+    "macro_precision": 0.686451,
+    "macro_recall": 0.677196,
+    "macro_f1": 0.673627,
+    "weighted_precision": 0.706042,
+    "weighted_recall": 0.712627,
+    "weighted_f1": 0.698878,
+    "glaucoma_recall": 0.546392,
+    "cataract_recall": 0.896825,
+    "srs_compliance": {
+      "target_accuracy_min": 0.85,
+      "meets_accuracy_85": false,
+      "target_glaucoma_recall_min": 0.8,
+      "meets_glaucoma_recall_80": false
+    },
+    "per_class": {
+      "KATARAK": {
+        "class_idx": 0,
+        "class_name": "cataract",
+        "precision": 0.862595,
+        "recall": 0.896825,
+        "f1": 0.879377,
+        "support": 126
+      },
+      "DR": {
+        "class_idx": 1,
+        "class_name": "diabetic_retinopathy",
+        "precision": 0.65873,
+        "recall": 0.418487,
+        "f1": 0.511819,
+        "support": 595
+      },
+      "GLAUKOMA": {
+        "class_idx": 2,
+        "class_name": "glaucoma",
+        "precision": 0.495327,
+        "recall": 0.546392,
+        "f1": 0.519608,
+        "support": 97
+      },
+      "NORMAL": {
+        "class_idx": 3,
+        "class_name": "normal",
+        "precision": 0.729152,
+        "recall": 0.847078,
+        "f1": 0.783704,
+        "support": 1249
+      }
+    },
+    "subsplit_breakdown": {
+      "Off-site Test Set": {
+        "samples": 711,
+        "accuracy": 0.721519,
+        "macro_f1": 0.67054
+      },
+      "On-site Test Set": {
+        "samples": 1356,
+        "accuracy": 0.707965,
+        "macro_f1": 0.675018
+      }
+    },
+    "confusion_matrix": {
+      "labels_srs": [
+        "KATARAK",
+        "DR",
+        "GLAUKOMA",
+        "NORMAL"
+      ],
+      "counts": [
+        [
+          113,
+          2,
+          1,
+          10
+        ],
+        [
+          3,
+          249,
+          3,
+          340
+        ],
+        [
+          0,
+          1,
+          53,
+          43
+        ],
+        [
+          15,
+          126,
+          50,
+          1058
+        ]
+      ],
+      "row_normalized": [
+        [
+          0.896825,
+          0.015873,
+          0.007937,
+          0.079365
+        ],
+        [
+          0.005042,
+          0.418487,
+          0.005042,
+          0.571429
+        ],
+        [
+          0.0,
+          0.010309,
+          0.546392,
+          0.443299
+        ],
+        [
+          0.01201,
+          0.100881,
+          0.040032,
+          0.847078
+        ]
+      ]
+    }
+  },
+  "cpu_gradcam_latency": {
+    "device": "cpu",
+    "includes_gradcam_and_overlay": true,
+    "num_samples": 20,
+    "mean_ms": 109.05,
+    "median_ms": 98.94,
+    "p95_ms": 174.8,
+    "min_ms": 74.01,
+    "max_ms": 181.87,
+    "srs_max_latency_ms": 5000.0,
+    "meets_srs_latency_5000ms": true
+  },
+  "artifacts": {
+    "confusion_matrix_png": "experiments/runs/mobilenetv2_v2/confusion_matrix.png",
+    "gradcam_grid_png": "experiments/runs/mobilenetv2_v2/gradcam_grid.png"
+  },
+  "evaluation_elapsed_seconds": 45.26
+}

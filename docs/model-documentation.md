@@ -1,309 +1,196 @@
-# Audit Teknis Repositori & Kesiapan Pengembangan Model CNN (MobileNetV2 vs ResNet-50)
+# Dokumentasi Pengembangan Model CNN (MobileNetV2 vs ResNet-50)
 
 **Proyek:** IrisVision AI v2.1 — Sistem Deteksi & Triase Penyakit Mata Berbasis Citra Fundus (CDSS)  
-**Branch Aktif:** `image-clasification`  
-**Tanggal Audit & Pembaruan:** 20 Desember 2026 (Diperbarui setelah reorganisasi folder `datasets/` & penambahan dataset `Retinal Fundus Images`)  
-**Peran Auditor:** Senior AI & Software Engineer
+**Branch Pengembangan:** `image-clasification`  
+**Tanggal Pembaruan:** 22 Desember 2026 (Diperbarui sesuai 3 dataset baru: `OIA-ODIR`, `FD3611`, dan `gunavenkatdoddi-kaggle` beserta hasil audit aktual pada [dataset-audit-report.md](file:///d:/IrisVision-0.2/docs/dataset-audit-report.md))  
+**Fokus Ruang Lingkup:** Manajemen dataset, praproses citra fundus, pelatihan & evaluasi komparatif **MobileNetV2 vs ResNet-50**, serta kontrak integrasi model pada branch `image-clasification`.
 
 ---
 
-## 1. Status Git & Progres Tim
+## 1. Peta Struktur Folder & Tech Stack
 
-### 1.1 Branch Aktif & Daftar Seluruh Branch (`git branch -a -vv`)
-Workspace berada pada branch **`image-clasification`** yang menunjuk pada commit `ed074b0`.
-
-| Branch | Commit Hash | Status / Tracking | Pesan Commit Terakhir |
-| :--- | :--- | :--- | :--- |
-| `* image-clasification` *(aktif)* | `ed074b0` | `origin/image-clasification` | `upload pertama` |
-| `main` | `ed074b0` | `origin/main` | `upload pertama` |
-| `remotes/origin/HEAD` | `ed074b0` | `-> origin/main` | `upload pertama` |
-| `remotes/origin/main` | `ed074b0` | Remote utama | `upload pertama` |
-| `remotes/origin/image-clasification` | `ed074b0` | Remote branch AI | `upload pertama` |
-| `remotes/origin/frontend` | `5989acd` | Remote branch UI (+2 commit di depan `main`) | `Aku Push Frontend tampilan baru soalnya laptopku mau di servis` |
-
-### 1.2 Riwayat Commit (`git log --oneline -n 20`)
-- **Pada branch `image-clasification` dan `main`:** Baru terdapat **1 commit awal** (`ed074b0 upload pertama`) yang mengunggah kerangka aplikasi *full-stack* IrisVision AI v2.1 beserta dataset `dataset2_balanced` dan baseline awal MobileNetV2 *from scratch*.
-- **Pada seluruh repositori (`git log --all --oneline`):** Terdapat total **3 commit**:
-  1. `ed074b0` — `upload pertama` (`HEAD -> image-clasification`, `main`, `origin/main`, `origin/image-clasification`)
-  2. `2a3b014` — `Push Asset gambar dulu ya` (oleh `itsalodia`, 18 Des 2026, di jalur `origin/frontend`)
-  3. `5989acd` — `Aku Push Frontend tampilan baru soalnya laptopku mau di servis` (oleh `itsalodia`, 19 Des 2026, `origin/frontend`)
-
-### 1.3 Posisi Branch terhadap `main`, Perubahan Lokal, & Progres Tim
-- **Perbandingan terhadap `main`:** Branch `image-clasification` berstatus **100% *up-to-date*** (`0 ahead, 0 behind`) terhadap `main` dan `origin/main` (sama-sama menunjuk ke `ed074b0`). Tidak ada branch `develop`.
-- **Status Perubahan Lokal (Uncommitted) Saat Ini:**
-  - Folder baru `datasets/` telah dibuat untuk menampung `datasets/dataset2_balanced/` dan `datasets/Retinal Fundus Images/`, serta sudah dimasukkan ke `.gitignore` (baris 10: `datasets/`).
-  - **Catatan Penting Git Tracking:** Karena `dataset2_balanced/` (6.086 file) sebelumnya ter-commit di `ed074b0`, pemindahannya ke `datasets/dataset2_balanced/` kini tercatat di `git status` sebagai **6.086 file terhapus (`D dataset2_balanced/...`)**, sementara seluruh isi `datasets/` diabaikan oleh `.gitignore`. Jika perubahan ini di-commit, repositori Git akan menjadi jauh lebih ringan (praktik terbaik ML), namun **perlu dikoordinasikan dengan tim** agar rekan yang menarik branch ini menyiapkan folder `datasets/` secara lokal.
-- **Ringkasan fitur/perubahan terakhir tim:**
-  1. **Baseline Sistem (`ed074b0`):** Mengimplementasikan skema PostgreSQL 8 tabel, REST API FastAPI (autentikasi JWT, RBAC 3 role, upload citra fundus dengan validasi *magic bytes* & penghapusan EXIF, inferensi `MobileNetV2` *from scratch* + `Grad-CAM`, `TriageEngine` aturan `T-1` s.d. `T-5`, verifikasi dokter, cetak PDF rujukan, ekspor CSV), pengujian E2E `pytest`, dataset `dataset2_balanced` (6.086 citra), dan dokumentasi SRS di `docs/`.
-  2. **Progres Anggota Tim Frontend (`origin/frontend` — `2a3b014` & `5989acd`):** Menambahkan aset gambar profil tim/logo di `frontend/public/assets/*.webp` (8 file) dan melakukan perombakan besar antarmuka React di folder `frontend/` (38 file berubah: `+2.128 / -3.167` baris), termasuk halaman `NewScreening.jsx`, `UploadFundus.jsx`, `ScreeningDetail.jsx`, dan `constants.js`. **Perubahan di `origin/frontend` sama sekali tidak menyentuh `backend/`, `experiments/`, `db/`, maupun `datasets/`.**
-
----
-
-## 2. Peta Struktur Folder & Tech Stack
-
-### 2.1 Peta Struktur Direktori Utama
+### 1.1 Peta Struktur Direktori Utama (Fokus Model, Dataset, & Integrasi)
 ```text
 d:\IrisVision-0.2\
 ├── .gitignore                          # Eksklusi Git (.venv/, .env, storage/, node_modules/, *.db, datasets/)
-├── docker-compose.yml                  # Orkestrasi 3 container produksi: db (Postgres 16), api (FastAPI), web (Nginx+React)
-├── backend/                            # Layanan REST API & Integrasi Inferensi AI
+├── docker-compose.yml                  # Orkestrasi container (db, api, web) — menunjuk MODEL_PATH
+├── backend/                            # Layanan REST API & Integrasi Inferensi AI (jangan diubah sebelum tahap integrasi)
 │   ├── Dockerfile                      # Container API berbasis python:3.12-slim + PyTorch CPU wheel
-│   ├── requirements.txt                # Dependensi Python backend (FastAPI, SQLAlchemy, Pillow, OpenCV, ReportLab, Pytest)
-│   ├── app/
-│   │   ├── config.py                   # Konfigurasi environment (Pydantic Settings, MODEL_PATH, STORAGE_DIR, batas upload)
-│   │   ├── database.py                 # Koneksi SQLAlchemy & healthcheck database
-│   │   ├── main.py                     # Entrypoint FastAPI, middleware CORS/Request-ID, endpoint /health
-│   │   ├── models.py                   # ORM SQLAlchemy untuk 8 tabel utama (termasuk FundusImage & AIResult)
-│   │   ├── schemas.py                  # Validasi request/response Pydantic v2 sesuai SRS v2.1
-│   │   ├── security.py                 # Autentikasi JWT cookie/bearer, hashing bcrypt, RBAC, audit logger
-│   │   ├── routers/
-│   │   │   ├── auth.py                 # Setup awal faskes, login/logout, manajemen profil
-│   │   │   ├── admin.py                # Manajemen user & konfigurasi ambang confidence faskes (0.30 - 0.90)
-│   │   │   ├── patients.py             # Pencarian & registrasi pasien tanpa NIK/alamat/telepon
-│   │   │   └── screenings.py           # Alur screening, upload OD/OS, trigger inferensi AI, review dokter, PDF & CSV
-│   │   └── services/
-│   │       ├── ai_service.py           # Loader singleton MobileNetV2 (.pt) + perhitungan overlay Grad-CAM
-│   │       ├── image_service.py        # Cek magic bytes JPEG/PNG, batas 10MB, strip EXIF, SHA-256, simpan lokal
-│   │       ├── triage.py               # Mesin aturan klinis TriageEngine (T-1 s.d. T-5)
-│   │       └── pdf_service.py          # Generator surat rujukan PDF A4 dengan ReportLab
-│   └── tests/
-│       ├── test_api_e2e.py             # Uji integrasi end-to-end seluruh workflow klinis & inferensi AI
-│       └── test_triage.py              # Unit test aturan triase T-1 s.d. T-5
-├── datasets/                           # [Diabaikan di .gitignore:10] Repositori lokal dataset citra fundus
-│   ├── dataset2_balanced/              # Dataset baseline (6.086 citra RGB 224x224, 4 kelas SRS)
-│   │   ├── train/                      # 5.200 citra (1.300/kelas: cataract, diabetic_retinopathy, glaucoma, normal)
-│   │   ├── val/                        # 440 citra (54 cataract, 150 DR, 134 glaucoma, 102 normal)
-│   │   └── test/                       # 446 citra (55 cataract, 152 DR, 136 glaucoma, 103 normal)
-│   └── Retinal Fundus Images/          # Dataset baru berskala besar (57.115 citra JPEG RGB 512-1024px)
-│       ├── train/                      # 55.446 total (36.352 pada 4 kelas SRS + 19.094 di other/*)
-│       ├── val/                        # 433 total (333 pada 4 kelas SRS + 100 di other/*)
-│       └── test/                       # 1.236 total (963 pada 4 kelas SRS + 273 di other/*)
-│           ├── Cataract/               # Kelas SRS: KATARAK
-│           ├── Diabetic_Retinopathy/   # Kelas SRS: DR
-│           ├── Glaucoma/               # Kelas SRS: GLAUKOMA
-│           ├── Normal_Fundus/          # Kelas SRS: NORMAL
-│           └── other/                  # Di luar kontrak 4 kelas SRS (AMD, Hypertensive_Retinopathy, Pathological_Myopia)
+│   ├── requirements.txt                # Dependensi backend (FastAPI, SQLAlchemy, Pillow, OpenCV, ReportLab, Pytest)
+│   └── app/
+│       ├── config.py                   # Konfigurasi MODEL_PATH, AI_TIMEOUT_SECONDS=30, MIN_RECOMMENDED_PX=512
+│       ├── models.py                   # ORM SQLAlchemy (AIResult: model_version VARCHAR(30), confidence Numeric(4,3))
+│       ├── routers/screenings.py       # Endpoint POST /api/screenings/{id}/analyze & GET /api/images/{id}/heatmap
+│       └── services/
+│           ├── ai_service.py           # Loader singleton MobileNetV2 (.pt) + Grad-CAM overlay
+│           ├── image_service.py        # Validasi magic bytes JPEG/PNG, maks 10MB, strip EXIF, SHA-256
+│           ├── triage.py               # Mesin aturan klinis TriageEngine (T-1 s.d. T-5)
+│           └── pdf_service.py          # Generator surat rujukan PDF A4
+├── datasets/                           # [Diabaikan di .gitignore:10] 3 Dataset Lokal (total 17.828 citra, 0 korup)
+│   ├── OIA-ODIR/                       # Standar emas klinis: 10.000 citra (5.000 pasien x OD/OS), 3 split resmi + .xlsx
+│   │   ├── Training Set/               # 7.000 citra (3.500 pasien) + training annotation (English).xlsx
+│   │   ├── On-site Test Set/           # 2.000 citra (1.000 pasien) + on-site test annotation (English).xlsx
+│   │   └── Off-site Test Set/          # 1.000 citra (500 pasien) + off-site test annotation (English).xlsx
+│   ├── FD3611/                         # Fundus klinis NIOH Bangladesh: 3.611 PNG RGBA + fd3611_master_metadata.csv
+│   │   ├── FD3611/                     # 5 folder: Diabetic_Retinopathy, Normal, Media_Hazy, Optic_Disc_Disorder, Myopic_Retinopathy
+│   │   └── Supporting_Documents/       # Sertifikat validasi dokter mata & IRB
+│   └── gunavenkatdoddi-kaggle/         # Dataset kompilasi Kaggle: 4.217 citra (4 kelas SRS tanpa split bawaan)
+│       └── dataset/                    # cataract (1.038), diabetic_retinopathy (1.098), glaucoma (1.007), normal (1.074)
 ├── db/
-│   └── init.sql                        # DDL PostgreSQL 14+ (8 tabel UUID, constraint CHECK kelas AI, role irisvision_app)
-├── docs/                               # Dokumentasi teknis sistem & laporan model
-│   ├── AI_MODEL_REPORT.md              # Ringkasan hasil baseline MobileNetV2 from scratch
-│   ├── BACKUP_RESTORE.md               # SOP backup/restore PostgreSQL & volume storage
-│   ├── DATABASE.md                     # Penjelasan 8 tabel skema database
-│   ├── INSTALLATION.md                 # Panduan instalasi Docker & development lokal
-│   ├── model-documentation.md          # Dokumen audit teknis & peta pengembangan model CNN ini
-│   ├── openapi.json                    # Spesifikasi kontrak REST API OpenAPI
-│   ├── TRACEABILITY_MATRIX.md          # Pemetaan kebutuhan SRS (FR/NFR) ke kode & pengujian
-│   └── USER_GUIDE.md                   # Panduan penggunaan per role (Admin, Petugas, Dokter)
-├── experiments/                        # Ruang kerja riset, pelatihan, dan evaluasi model Deep Learning
-│   └── mobilenetv2_scratch/            # Eksperimen baseline MobileNetV2 (weights=None)
-│       ├── train_mobilenetv2.py        # Script training PyTorch (CATATAN: baris 18 masih menunjuk ke /dataset2_balanced)
-│       ├── evaluate_mobilenetv2.py     # Script evaluasi (CATATAN: baris 22 masih menunjuk ke /dataset2_balanced)
-│       ├── gradcam.py                  # Modul perhitungan Grad-CAM & blending heatmap OpenCV
-│       └── outputs/                    # Artefak hasil training & evaluasi
-│           ├── best_mobilenetv2.pt     # Checkpoint terbaik (Epoch 26) yang saat ini dipakai produksi oleh backend
-│           ├── config.json             # Hyperparameter & statistik normalisasi eksperimen
-│           ├── confusion_matrix.png    # Visualisasi confusion matrix data test
-│           ├── metrics.json            # Akurasi, precision/recall/F1 per kelas, latensi CPU, metadata Grad-CAM
-│           └── gradcam_samples/        # 20 sampel PNG overlay Grad-CAM (5 per kelas)
-└── frontend/                           # Antarmuka pengguna SPA berbasis React 19 + Vite 6
-    ├── Dockerfile & nginx.conf         # Build multi-stage produksi & reverse proxy ke backend:8000
-    ├── package.json & vite.config.js   # Konfigurasi dependensi & bundler frontend
-    └── src/                            # Komponen UI, API client, dan halaman alur screening
+│   └── init.sql                        # DDL PostgreSQL 14+ (constraint CHECK kelas AI & VARCHAR(30) model_version)
+├── docs/                               # Dokumentasi SRS, laporan model, dan hasil audit dataset
+│   ├── SRS_IrisVision_AI_v2.1.docx     # Dokumen spesifikasi kebutuhan sistem (SRS v2.1)
+│   ├── AI_MODEL_REPORT.md              # Laporan baseline awal MobileNetV2 from scratch
+│   ├── dataset-audit-report.md         # Laporan audit lengkap 6 aspek untuk 3 dataset baru (17.828 citra)
+│   ├── assets/datasets_audit_samples.png # Contact sheet 24 sampel verifikasi visual lintas 3 dataset & anomali
+│   ├── model-documentation.md          # Dokumen panduan & peta pengembangan model CNN ini
+│   ├── DATABASE.md, INSTALLATION.md, TRACEABILITY_MATRIX.md, USER_GUIDE.md, BACKUP_RESTORE.md, openapi.json
+├── experiments/                        # Ruang kerja utama riset, audit, pelatihan, & evaluasi di branch image-clasification
+│   ├── common/
+│   │   └── audit_dataset.py            # Script CLI auditor multi-dataset reusable (read-only, stdlib + Pillow + NumPy)
+│   └── mobilenetv2_scratch/            # Baseline eksisting MobileNetV2 (weights=None) — pertahankan outputs/ tetap utuh
+│       ├── train_mobilenetv2.py        # Template script training PyTorch + AMP + CosineAnnealingLR + Early Stopping
+│       ├── evaluate_mobilenetv2.py     # Template evaluasi test set, confusion matrix, benchmark CPU, 20 sampel Grad-CAM
+│       ├── gradcam.py                  # Modul reusable GradCAM + overlay_heatmap
+│       └── outputs/                    # best_mobilenetv2.pt (Epoch 26), config.json, metrics.json, confusion_matrix.png
+└── frontend/                           # SPA React 19 + Vite 6 (di luar cakupan branch image-clasification)
 ```
 
-### 2.2 Identifikasi Tech Stack & Lingkungan Eksekusi
-- **Framework Deep Learning:** **PyTorch (`torch` & `torchvision`)** — **bukan** TensorFlow/Keras. Terverifikasi pada `experiments/mobilenetv2_scratch/train_mobilenetv2.py` (baris 11–15), `backend/app/services/ai_service.py` (baris 17–20), dan `backend/Dockerfile` (baris 10).
-- **Versi Python & Kondisi Environment Lokal:**
-  - **Target Proyek:** **Python 3.12** (`backend/Dockerfile` baris 1 menggunakan `python:3.12-slim`; `docs/INSTALLATION.md` baris 9 menyebut `Python 3.12 / 3.13`).
-  - **Kondisi Mesin Lokal Saat Ini:** Folder `.venv/` **belum dibuat**. Perintah `python` global mengarah ke **Python 3.14.7** tanpa instalasi `torch`, namun di mesin ini sudah tersedia **`uv 0.11.8`** beserta **CPython 3.12.13** (`C:\Users\LENOVO\AppData\Roaming\uv\python\cpython-3.12.13-windows-x86_64-none\python.exe`) yang siap dipakai membuat `.venv` Python 3.12.
-  - **Hardware GPU Lokal:** Terdeteksi **NVIDIA GeForce RTX 3050 6GB Laptop GPU** (VRAM `6144 MiB`, Driver `591.86`) — sangat memadai untuk melatih MobileNetV2 maupun ResNet-50 dengan PyTorch CUDA + AMP FP16.
-- **Library Utama Backend & Visi Komputer (`backend/requirements.txt` baris 1–16):**
-  - Web & ORM: `fastapi==0.115.8`, `uvicorn[standard]==0.34.0`, `sqlalchemy==2.0.38`, `psycopg[binary]==3.2.4`, `pydantic==2.10.6`, `pydantic-settings==2.7.1`, `python-multipart==0.0.20`
-  - Keamanan & Dokumen: `PyJWT==2.10.1`, `bcrypt==4.2.1`, `reportlab==4.3.1`
-  - Pemrosesan Citra: `pillow>=11.0.0`, `numpy>=2.0.0`, `opencv-python-headless>=4.10.0`
-  - Testing: `pytest==8.3.4`, `httpx==0.28.1`
-  - *Catatan Gap Dependensi:* `torch`, `torchvision`, `scikit-learn`, dan `matplotlib` digunakan oleh script di `experiments/` tetapi **belum didefinisikan** di `backend/requirements.txt` maupun file `requirements` khusus eksperimen (di Docker, `torch` & `torchvision` versi CPU diinstal langsung via `RUN pip install` pada `backend/Dockerfile` baris 10).
-- **Frontend & Infrastruktur (`frontend/package.json`, `docker-compose.yml`):** React `^19.0.0`, React Router DOM `^7.1.5`, Lucide React `^0.475.0`, Vite `^6.1.0`, PostgreSQL `16-alpine`, Nginx.
+### 1.2 Tech Stack & Lingkungan Eksekusi ML
+- **Framework Deep Learning:** **PyTorch (`torch` & `torchvision`)** — bukan TensorFlow/Keras (terverifikasi pada `experiments/mobilenetv2_scratch/train_mobilenetv2.py:11-15`, `backend/app/services/ai_service.py:17-20`, dan `backend/Dockerfile:10`).
+- **Versi Python & Environment Lokal:**
+  - **Target Proyek:** **Python 3.12** (`backend/Dockerfile:1` menggunakan `python:3.12-slim`).
+  - **Kondisi Lokal:** Folder `.venv/` belum dibuat; `uv 0.11.8` dan **CPython 3.12.13** sudah tersedia di mesin lokal sehingga script ringan dapat langsung dijalankan lewat `uv run --python 3.12 ...` dan environment training PyTorch CUDA dapat dibuat dengan `uv venv .venv --python 3.12`.
+  - **Hardware GPU Lokal:** **NVIDIA GeForce RTX 3050 6GB Laptop GPU** (VRAM `6144 MiB`, Driver `591.86`) — sangat memadai untuk melatih MobileNetV2 dan ResNet-50 dengan PyTorch CUDA + AMP FP16.
+- **Dependensi Inti & Gap ML:**
+  - `backend/requirements.txt` (baris 1–16) berisi dependensi API & citra (`fastapi==0.115.8`, `pillow>=11.0.0`, `numpy>=2.0.0`, `opencv-python-headless>=4.10.0`, `pytest==8.3.4`), sedangkan `torch`, `torchvision`, `scikit-learn`, dan `matplotlib` belum dicatat di file `requirements` khusus eksperimen (di Docker, `torch`/`torchvision` CPU diinstal terpisah pada `backend/Dockerfile:10`).
 
 ---
 
-## 3. Status Progres Proyek (Sudah Sampai Mana)
+## 2. Status Progres Pengembangan Model & Dataset
 
-| Komponen | Status | Bukti File & Referensi Baris | Catatan Evaluasi Teknis |
+| Komponen | Status | Bukti File & Referensi | Catatan Evaluasi Teknis |
 | :--- | :---: | :--- | :--- |
-| **Dataset & Manajemen Data** | **Parsial / WIP** | `datasets/dataset2_balanced/` (6.086 citra); `datasets/Retinal Fundus Images/` (57.115 citra); `.gitignore:10` | Dua dataset sudah tersusun rapi di bawah `datasets/` dan diabaikan oleh `.gitignore:10`. **Namun:** belum ada script loader/filter/sanitasi untuk mengecualikan folder `other/` dan menangani 49 duplikat `train`↔`val` pada `Retinal Fundus Images` (serta 125 konflik label pada `dataset2_balanced`); selain itu, path di `train_mobilenetv2.py:18` & `evaluate_mobilenetv2.py:22` belum diperbarui ke `datasets/dataset2_balanced`. |
-| **Preprocessing & Augmentasi Citra** | **Parsial / WIP** | `experiments/mobilenetv2_scratch/train_mobilenetv2.py:20-22, 50-62`; `backend/app/services/image_service.py:34-94`; `backend/app/services/ai_service.py:130-134` | Validasi *magic bytes*, strip EXIF, resize `224x224`, augmentasi *on-the-fly* (`HorizontalFlip`, `Rotation(15)`, `ColorJitter`), dan normalisasi statistik train fundus sudah berjalan untuk baseline. **Namun:** belum ada konfigurasi normalisasi ImageNet untuk *transfer learning* maupun statistik `train_mean`/`train_std` untuk `Retinal Fundus Images`, serta terdapat risiko *double augmentation* pada split `train` yang sudah diaugmentasi offline. |
-| **Arsitektur & Training Model** | **Parsial / WIP** | `experiments/mobilenetv2_scratch/train_mobilenetv2.py:120-237`; `experiments/mobilenetv2_scratch/outputs/best_mobilenetv2.pt` | Baseline **MobileNetV2 *from scratch* (`weights=None`)** di `dataset2_balanced` **Selesai** dilatih hingga Epoch 26 (`val_macro_f1=0.8966`). **Namun:** kode & eksperimen **ResNet-50** **Belum Ada**, eksperimen pada dataset baru `Retinal Fundus Images` **Belum Ada**, dan pipeline komparasi MobileNetV2 vs ResNet-50 **Belum Ada**. |
-| **Evaluasi & Metrik** | **Parsial / WIP** | `experiments/mobilenetv2_scratch/evaluate_mobilenetv2.py:92-183`; `outputs/metrics.json:1-282`; `outputs/confusion_matrix.png`; `outputs/gradcam_samples/` | Akurasi, precision, recall, F1-score per kelas, *confusion matrix* PNG, benchmark latensi CPU, dan 20 sampel Grad-CAM untuk baseline MobileNetV2 sudah tersedia. **Namun:** file `outputs/history.json` (ditulis di `train_mobilenetv2.py:235`) tidak ada di repo, **plot kurva training/validation loss & accuracy Belum Ada**, dan laporan komparasi MobileNetV2 vs ResNet-50 **Belum Ada**. |
-| **Integrasi Sistem / Deployment** | **Selesai** *(baseline)* / **Parsial** *(multi-model)* | `backend/app/services/ai_service.py:86-192`; `backend/app/routers/screenings.py:625-734`; `backend/app/services/triage.py:42-133`; `docker-compose.yml:1-57`; `frontend/src/` | Endpoint inferensi `/api/screenings/{id}/analyze`, Grad-CAM, `TriageEngine`, cetak PDF, E2E test (`backend/tests/test_api_e2e.py`), UI React, dan Docker Compose sudah terintegrasi penuh. **Catatan:** `ai_service.py:124` & `153` masih mengunci (*hardcode*) instansiasi `models.mobilenet_v2` dan target layer `self._model.features[-1]` (belum dinamis untuk ResNet-50). |
-| **Dokumentasi & Konfigurasi** | **Parsial / WIP** | `docs/model-documentation.md`, `docs/AI_MODEL_REPORT.md`, `docs/INSTALLATION.md`, `docs/DATABASE.md`, `docs/TRACEABILITY_MATRIX.md`, `docs/openapi.json`, `.gitignore:1-10` | Dokumentasi SRS, audit model, dan `.gitignore` (`datasets/`) sudah diperbarui. **Namun:** file **`README.md` di root Belum Ada**, file **`.env.example` Belum Ada** (padahal diinstruksikan `cp .env.example .env` pada `docs/INSTALLATION.md:15`), dan file `requirements` khusus eksperimen ML **Belum Ada**. |
+| **Dataset & Audit Kualitas Data** | **Selesai (Audit) / WIP (Manifest Split)** | `datasets/{OIA-ODIR,FD3611,gunavenkatdoddi-kaggle}/`; `experiments/common/audit_dataset.py`; `docs/dataset-audit-report.md`; `docs/assets/datasets_audit_samples.png` | Audit 6 aspek pada **17.828 citra** selesai (0 korup, 0 *false positive* pada deteksi *near-duplicate* 2-tahap). **Tahap berikutnya:** membangun *manifest* dataset bersih (*patient-grouped split*, bebas duplikat lintas dataset, bebas komorbiditas & non-fundus). |
+| **Preprocessing & Augmentasi Citra** | **Parsial / WIP** | `experiments/mobilenetv2_scratch/train_mobilenetv2.py:20-62`; `backend/app/services/image_service.py:34-94`; `backend/app/services/ai_service.py:130-134` | Pipeline baseline *from scratch* sudah ada. **Belum ada:** loader multi-sumber dengan komposit aman `RGBA -> RGB` latar hitam (untuk `FD3611`), normalisasi ImageNet untuk *transfer learning*, serta keselarasan `FOV-crop` antara training dan inferensi. |
+| **Arsitektur & Training Model** | **Parsial / WIP** | `experiments/mobilenetv2_scratch/train_mobilenetv2.py:120-237`; `outputs/best_mobilenetv2.pt` | Baseline **MobileNetV2 *from scratch*** lama sudah ada (akurasi test `85,65%`, recall `GLAUKOMA` `66,18%` pada dataset lama). **Belum ada:** training ulang **MobileNetV2** dan **ResNet-50** pada komposisi dataset baru yang bersih (*head-to-head*). |
+| **Evaluasi & Metrik** | **Parsial / WIP** | `experiments/mobilenetv2_scratch/evaluate_mobilenetv2.py:92-183`; `outputs/metrics.json`; `outputs/confusion_matrix.png` | Template evaluasi klasifikasi, confusion matrix, latensi CPU, dan 20 sampel Grad-CAM sudah tersedia. **Belum ada:** grafik kurva *training/validation loss & accuracy* (`training_curves.png`), evaluasi pada *hold-out test set* `OIA-ODIR`, dan tabel perbandingan MobileNetV2 vs ResNet-50. |
+| **Integrasi Inferensi (`ai_service.py`)** | **Selesai (MobileNetV2) / Parsial (ResNet-50)** | `backend/app/services/ai_service.py:86-192`; `backend/app/services/triage.py:42-133`; `backend/tests/test_api_e2e.py` | Inferensi MobileNetV2 + Grad-CAM + `TriageEngine` berjalan end-to-end. **Catatan:** `ai_service.py:124` & `153` masih mengunci `models.mobilenet_v2` dan `self._model.features[-1]`; baru akan diadaptasi di tahap akhir jika ResNet-50 terpilih sebagai model pemenang. |
+| **Dokumentasi Model & Konfigurasi** | **Selesai (Audit) / Parsial (Env ML)** | `docs/model-documentation.md`, `docs/dataset-audit-report.md`, `docs/AI_MODEL_REPORT.md`, `docs/SRS_IrisVision_AI_v2.1.docx`, `.gitignore:10` | Dokumentasi audit & peta model lengkap; `datasets/` sudah diabaikan di `.gitignore:10`. **Belum ada:** `experiments/requirements-ml.txt` untuk reproduktifitas environment training. |
 
 ---
 
-## 4. Kontrak Integrasi untuk Model CNN Saya
+## 3. Kontrak Integrasi untuk Model CNN
 
-Agar model hasil eksperimen MobileNetV2 maupun ResNet-50 (baik dilatih di `dataset2_balanced` maupun `Retinal Fundus Images`) dapat langsung dipasang ke backend tanpa merusak database, mesin triase, PDF rujukan, maupun tampilan frontend, model wajib mematuhi kontrak berikut:
+Agar model pemenang (baik MobileNetV2 maupun ResNet-50) dapat langsung diintegrasikan ke backend tanpa merusak database, `TriageEngine`, PDF rujukan, maupun UI, model **wajib** mematuhi kontrak berikut:
 
-### 4.1 Kontrak Input & Format Bobot Model (`.pt`)
-1. **Lokasi & Format File Bobot:**
-   - Backend memuat file PyTorch `.pt` dari `settings.MODEL_PATH`, yang secara default menunjuk ke `experiments/mobilenetv2_scratch/outputs/best_mobilenetv2.pt` (`backend/app/config.py:28`, `docker-compose.yml:34`, `backend/Dockerfile:13`).
-   - File `.pt` **bukan** sekadar `state_dict` mentah, melainkan **dictionary checkpoint** yang dibaca dengan `torch.load(..., map_location="cpu", weights_only=False)` pada `backend/app/services/ai_service.py:114-126` dengan struktur key berikut:
-     ```python
-     {
-         "model_version": "ResNet50-ft-v1.0.0",          # WAJIB <= 30 karakter!
-         "architecture": "resnet50",                     # "mobilenet_v2" | "resnet50"
-         "pretrained": True,                             # Metadata eksperimen
-         "model_state_dict": model.state_dict(),         # Bobot PyTorch (WAJIB)
-         "class_to_idx": {                               # Standarisasi indeks 4 kelas (WAJIB)
-             "cataract": 0,
-             "diabetic_retinopathy": 1,
-             "glaucoma": 2,
-             "normal": 3,
-         },
-         "srs_label_map": {                              # Pemetaan nama kelas -> kode SRS (WAJIB)
-             "cataract": "KATARAK",
-             "diabetic_retinopathy": "DR",
-             "glaucoma": "GLAUKOMA",
-             "normal": "NORMAL",
-         },
-         "input_size": 224,                              # Resolusi sisi persegi (int)
-         "train_mean": [0.485, 0.456, 0.406],            # Mean RGB sesuai rezim training
-         "train_std": [0.229, 0.224, 0.225],             # Std RGB sesuai rezim training
-         "best_epoch": best_epoch,
-         "best_val_macro_f1": best_val_f1,
-         "best_val_acc": val_acc,
-     }
-     ```
-   - **Mapping Wajib untuk `Retinal Fundus Images`:** Karena nama folder pada `Retinal Fundus Images` berbeda format dan memiliki folder `other/`, wajib diterapkan pemetaan eksplisit berikut sebelum training agar kompatibel dengan kontrak `ai_service.py:24-35`:
-     | Folder di `datasets/Retinal Fundus Images` | Nama Kelas Kanonik (`class_to_idx`) | Indeks | Label SRS (`srs_label_map`) | Tindakan |
-     | :--- | :--- | :---: | :--- | :--- |
-     | `Cataract` | `cataract` | `0` | `KATARAK` | **Sertakan** |
-     | `Diabetic_Retinopathy` | `diabetic_retinopathy` | `1` | `DR` | **Sertakan** |
-     | `Glaucoma` | `glaucoma` | `2` | `GLAUKOMA` | **Sertakan** |
-     | `Normal_Fundus` | `normal` | `3` | `NORMAL` | **Sertakan** |
-     | `other/` (`AMD`, `Hypertensive_Retinopathy`, `Pathological_Myopia`) | — | — | — | **Kecualikan** *(di luar kontrak 4 kelas SRS)* |
-2. **Praproses Input Citra saat Inferensi (`ai_service.py:130-146`):**
-   - Citra yang disimpan `image_service.py` berformat `JPEG` atau `PNG` (RGB bersih tanpa EXIF, maks. 10 MB).
-   - Pipeline transformasi inferensi: `Image.open(path).convert("RGB")` -> `transforms.Resize((input_size, input_size))` (`224x224`, tanpa *center crop*) -> `transforms.ToTensor()` (rentang piksel `[0.0, 1.0]`, dimensi `(1, 3, 224, 224)`) -> `transforms.Normalize(mean=ckpt["train_mean"], std=ckpt["train_std"])`.
+### 3.1 Kontrak Input & Format Checkpoint Model (`.pt`)
+1. **Lokasi & Struktur Dictionary `.pt` (`backend/app/config.py:28`, `backend/app/services/ai_service.py:114-126`):**
+   Backend memuat dictionary PyTorch melalui `torch.load(settings.MODEL_PATH, map_location="cpu", weights_only=False)` dengan key wajib:
+   ```python
+   {
+       "model_version": "ResNet50-odir-ft-v1.0.0",     # WAJIB <= 30 karakter! (db/init.sql:83)
+       "architecture": "resnet50",                     # "mobilenet_v2" | "resnet50"
+       "pretrained": True,                             # Metadata rezim pelatihan
+       "model_state_dict": model.state_dict(),         # Hanya bobot model (JANGAN simpan optimizer state!)
+       "class_to_idx": {                               # Urutan indeks kanonik 4 kelas (WAJIB)
+           "cataract": 0,
+           "diabetic_retinopathy": 1,
+           "glaucoma": 2,
+           "normal": 3,
+       },
+       "srs_label_map": {                              # Pemetaan kelas kanonik -> kode SRS (WAJIB)
+           "cataract": "KATARAK",
+           "diabetic_retinopathy": "DR",
+           "glaucoma": "GLAUKOMA",
+           "normal": "NORMAL",
+       },
+       "input_size": 224,                              # Resolusi sisi persegi (int)
+       "train_mean": [0.485, 0.456, 0.406],            # Mean RGB sesuai rezim training
+       "train_std": [0.229, 0.224, 0.225],             # Std RGB sesuai rezim training
+       "best_epoch": best_epoch,
+       "best_val_macro_f1": best_val_f1,
+       "best_val_acc": val_acc,
+   }
+   ```
+2. **Praproses Input saat Inferensi (`ai_service.py:130-146`):**
+   - Citra masuk berupa `JPEG` atau `PNG` (`RGB` bersih tanpa EXIF, maks. 10 MB, rekomendasi `>= 512px` di `config.py:31`).
+   - Transformasi inferensi: `Image.open(path).convert("RGB")` → `transforms.Resize((input_size, input_size))` (`224×224`) → `transforms.ToTensor()` (`[0.0, 1.0]`, shape `(1, 3, 224, 224)`) → `transforms.Normalize(mean=ckpt["train_mean"], std=ckpt["train_std"])`.
 
-### 4.2 Kontrak Output Inferensi, Database, Triase, & Frontend
-1. **Kode Label Kelas SRS (Harga Mati / *Strict Enum*):**
-   - Output `kelas_prediksi` dan keempat key dalam `probabilitas` **WAJIB** menggunakan string huruf kapital **`"NORMAL"`**, **`"KATARAK"`**, **`"DR"`**, dan **`"GLAUKOMA"`**.
-   - Kontrak ini dikunci di 5 lapisan sekaligus:
-     - Database PostgreSQL `CHECK (kelas_prediksi IN ('NORMAL', 'KATARAK', 'DR', 'GLAUKOMA'))` (`db/init.sql:84`)
-     - Mesin triase `PATHOLOGICAL_CLASSES` & `CLASS_DISPLAY_NAMES` (`backend/app/services/triage.py:9-16`)
-     - Generator surat rujukan PDF (`backend/app/services/pdf_service.py:19-24`)
-     - Frontend aktif (`frontend/src/pages/ScreeningSummaryPage.jsx:6-11`) dan frontend baru di `origin/frontend` (`frontend/src/constants.js:4-5`).
-2. **Batas Panjang `model_version` di Database:**
-   - Kolom `ai_results.model_version` dibatasi **`VARCHAR(30) NOT NULL`** (`db/init.sql:83` dan `backend/app/models.py:124`). Jangan membuat string `model_version` lebih dari 30 karakter (misalnya `"MobileNetV2-rfi-ft-v1.0.0"` = 25 karakter aman; string > 30 karakter akan menyebabkan *database exception* di PostgreSQL).
-3. **Presisi Skor & Aturan Triase:**
-   - `confidence`: `float` dalam `[0.0, 1.0]` dibulatkan 3 desimal (`Numeric(4, 3)` pada `backend/app/models.py:126`). Nilai ini dievaluasi terhadap `ambang_confidence` Faskes (default `0.50`) oleh aturan triase `T-4` (`triage.py:86`).
-   - `probabilitas`: `dict[str, float]` berisi distribusi `softmax` 4 kelas (dibulatkan 4 desimal, total ~1,0).
-   - `heatmap_path`: Citra PNG RGB `224x224` hasil *alpha-blending* Grad-CAM (`0.55` citra asli + `0.45` `cv2.COLORMAP_JET`, `ai_service.py:164-174`) yang disimpan ke `storage/heatmaps/{screening_id}/{sisi_mata}_gradcam_{uuid}.png`.
-   - `latency_ms`: Batas target SRS `NFR-PER-01` adalah **`<= 5.000 ms`** pada CPU (`docs/AI_MODEL_REPORT.md:26`), dengan *hard timeout* API **30 detik** (`backend/app/config.py:29`, `backend/app/routers/screenings.py:661`).
+### 3.2 Kontrak Output Inferensi, Database, & Triase
+- **Kode Label Kelas SRS (*Strict Enum*):** `kelas_prediksi` dan keempat key pada `probabilitas` **WAJIB** bernilai tepat **`"NORMAL"`**, **`"KATARAK"`**, **`"DR"`**, dan **`"GLAUKOMA"`** (dikunci oleh `CHECK` di `db/init.sql:84`, `triage.py:9-16`, dan `pdf_service.py:19-24`).
+- **Panjang `model_version`:** Maksimal **30 karakter** (`VARCHAR(30) NOT NULL` pada `db/init.sql:83` dan `backend/app/models.py:124`).
+- **Skor & Triase:** `confidence` (`Numeric(4, 3)`, `[0.000, 1.000]`) dievaluasi terhadap `ambang_confidence` Faskes (default `0.50`) pada aturan `T-4` (`triage.py:86`); `probabilitas` berupa JSONB 4 kelas (4 desimal, jumlah ~1,0).
+- **Grad-CAM & Batas Latensi:** Overlay PNG RGB `224×224` (`0.55` citra asli + `0.45` `COLORMAP_JET`, `ai_service.py:164-174`). Target latensi CPU + Grad-CAM sesuai SRS `NFR-PER-01` adalah **`<= 5.000 ms`** dengan *hard timeout* API `30 detik` (`config.py:29`).
 
-### 4.3 Analisis Risiko *Merge Conflict* & Konvensi Direktori Eksperimen
-- **File yang DILARANG / Dihindari untuk Diedit Selama Fase Eksperimen:**
-  1. **Seluruh isi folder `frontend/`:** Anggota tim lain baru saja memodifikasi 38 file di `origin/frontend` (`5989acd`). Menyentuh file apa pun di `frontend/` pada branch `image-clasification` hampir pasti memicu *merge conflict* besar.
-  2. **`experiments/mobilenetv2_scratch/outputs/best_mobilenetv2.pt`:** File ini menjadi acuan default `backend/app/config.py:28` dan diuji langsung oleh `backend/tests/test_api_e2e.py:170`. Biarkan seluruh artefak baseline di `experiments/mobilenetv2_scratch/outputs/` tetap utuh.
-  3. **`backend/app/config.py`, `backend/Dockerfile`, `docker-compose.yml`, dan `backend/app/services/ai_service.py`:** Tunda pengeditan file integrasi backend sampai model pemenang hasil komparasi MobileNetV2 vs ResNet-50 sudah ditetapkan.
-- **Konvensi Direktori Eksperimen yang Sesuai Pola Tim:**
-  Mengikuti pola penamaan `<arsitektur>_<rezim>` pada `experiments/mobilenetv2_scratch/`, tempatkan kode baru Anda secara terisolasi di dalam `experiments/`:
+### 3.3 Isolasi Area Kerja & Konvensi Direktori pada Branch `image-clasification`
+- **Area yang Dijaga Utuh Selama Fase Eksperimen:**
+  - Jangan menyentuh `frontend/`, `db/`, maupun `experiments/mobilenetv2_scratch/outputs/best_mobilenetv2.pt` (masih dipakai `backend/tests/test_api_e2e.py:170`).
+  - Tunda modifikasi `backend/app/services/ai_service.py` dan `backend/app/config.py` sampai model pemenang terpilih.
+- **Konvensi Penempatan Kode Eksperimen:**
   ```text
   experiments/
-  ├── mobilenetv2_scratch/        # (Eksisting - pertahankan outputs/ sebagai acuan baseline)
-  ├── mobilenetv2_pretrained/     # Eksperimen MobileNetV2 Transfer Learning (ImageNet)
-  ├── resnet50_scratch/           # Eksperimen ResNet-50 From Scratch (opsional, jika apple-to-apple scratch)
-  ├── resnet50_pretrained/        # Eksperimen ResNet-50 Transfer Learning (ImageNet)
-  └── comparison/                 # Utilitas loader multi-dataset, plot kurva loss/acc, & tabel perbandingan
+  ├── common/                     # Utilitas bersama (audit_dataset.py, dataset builder/manifest, shared evaluator)
+  ├── mobilenetv2_scratch/        # Baseline lama (pertahankan utuh sebagai pembanding awal)
+  ├── mobilenetv2_v2/             # Eksperimen MobileNetV2 pada dataset bersih baru (scratch / pretrained)
+  ├── resnet50_v2/                # Eksperimen ResNet-50 pada dataset bersih baru (scratch / pretrained)
+  └── comparison/                 # Grafik kurva loss/acc & laporan perbandingan MobileNetV2 vs ResNet-50
   ```
 
 ---
 
-## 5. Audit Kesiapan Khusus MobileNetV2 & ResNet-50
+## 4. Audit Kesiapan Khusus MobileNetV2 & ResNet-50
 
-### 5.1 Perbandingan Mendalam Dua Dataset di `datasets/`
+### 4.1 Ringkasan Komparatif 3 Dataset Baru (Berdasarkan Hasil Audit Aktual)
+Detail lengkap, tabel silang *Folder × CSV*, verifikasi Excel, dan contoh pasangan *near-duplicate* terdokumentasi di [docs/dataset-audit-report.md](file:///d:/IrisVision-0.2/docs/dataset-audit-report.md) serta bukti visual pada [docs/assets/datasets_audit_samples.png](file:///d:/IrisVision-0.2/docs/assets/datasets_audit_samples.png).
 
-| Aspek Audit | `datasets/dataset2_balanced/` (Baseline Lama) | `datasets/Retinal Fundus Images/` (Dataset Baru) |
-| :--- | :--- | :--- |
-| **Total File** | **6.086** (`.jpg`: 6.077, `.png`: 8, `.jpeg`: 1) | **57.115** (100% `.jpeg`) — **37.648** pada 4 kelas SRS + **19.467** di `other/` |
-| **Resolusi & Mode** | Seragam `224 × 224` px (`RGB`) | Resolusi tinggi **`512 × 512` hingga `1024 × 1024` px** (`RGB`, median `512×512`, 0 corrupt pada sampel) |
-| **Distribusi `train` (4 Kelas SRS)** | **5.200** (`cataract`: 1.300, `DR`: 1.300, `glaucoma`: 1.300, `normal`: 1.300) | **36.352** (`Cataract`: 6.845, `DR`: 7.912, `Glaucoma`: 8.390, `Normal_Fundus`: 13.205) |
-| **Distribusi `val` (4 Kelas SRS)** | **440** (`cataract`: 54, `DR`: 150, `glaucoma`: 134, `normal`: 102) | **333** (`Cataract`: **24**, `DR`: **211**, `Glaucoma`: **44**, `Normal_Fundus`: **54**) |
-| **Distribusi `test` (4 Kelas SRS)** | **446** (`cataract`: 55, `DR`: 152, `glaucoma`: 136, `normal`: 103) | **963** (`Cataract`: 112, `DR`: **516**, `Glaucoma`: 156, `Normal_Fundus`: 179) |
-| **Subkelas Tambahan (`other/`)** | Tidak ada | **19.467 citra** (`AMD`: 7.410, `Hypertensive_Retinopathy`: 6.224, `Pathological_Myopia`: 5.833) |
-| **Konflik Label Antar-Kelas (SHA-256)** | **125 pasang (KRITIS!)** — 120 `glaucoma`↔`normal` + 5 `DR`↔`glaucoma` | **0 (BERSIH!)** — tidak ditemukan satupun konflik label antar-kelas |
-| **Kebocoran Lintas Split (SHA-256)** | **3 pasang `val` ↔ `test`** (semuanya juga berlabel beda) | **49 pasang `train` ↔ `val`** (semuanya pada kelas `Diabetic_Retinopathy`, **0 bocor ke `test`**) |
-| **Irisan SHA-256 Antar Kedua Dataset** | `0` file identik *byte-for-byte* *(perhatikan beda resolusi 224px vs 512–1024px; potensi irisan visual tetap perlu dicek dengan pHash jika ingin cross-testing)* | *(sama)* |
+| Aspek Audit Aktual | `datasets/OIA-ODIR/` | `datasets/FD3611/` | `datasets/gunavenkatdoddi-kaggle/` |
+| :--- | :--- | :--- | :--- |
+| **Total Citra & Korup** | **10.000** (`0` korup, 5.000 pasien × OD/OS) | **3.611** (`0` korup, 1 file `desktop.ini`) | **4.217** (`0` korup, tanpa split bawaan) |
+| **Format, Mode, & Resolusi** | `.jpg` `RGB`, med `2592×1728` (`25` < 512px) | `.png` **`RGBA`**, med `1362×1403` (`0` < 512px) | Campuran `.jpg`/`.jpeg`/`.png`, **`1.240` (29,4%) `256×256` (< 512px)** |
+| **4 Kelas SRS Bersih** | **7.077** mata (*eye-level*): `KATARAK` 413, `DR` 1.996, `GLAUKOMA` 324, `NORMAL` 4.344 | **2.569** folder (`DR` 349 / **329** valid CSV; `NORMAL` 2.220 / **2.218** valid CSV); **`KATARAK` & `GLAUKOMA` = 0** | **4.217** (`cataract` 1.038, `DR` 1.098, `glaucoma` 1.007, `normal` 1.074) — **tetapi campuran sub-sumber** |
+| **Imbalance Ratio (4 SRS)** | `12,60:1` s.d. `13,63:1` (per split) | `6,36:1` (`NORMAL` vs `DR`) | `1,09:1` (seimbang semu karena augmentasi offline) |
+| **Anomali Label / Metadata** | **1.689** pasien mata asimetris; **654** komorbiditas; **5** non-fundus resmi (`4` *anterior segment*, `1` *no fundus*); **16** praproses khusus | `Cataract` tidak ada di CSV; `146` mata `Glaucoma` di CSV tidak ada foldernya; **171** mismatch folder vs CSV; `4` grup SHA-256 duplikat | `100% DR` = EyePACS `.jpeg`; `100% normal` = OIA-ODIR `.jpg`; `1.240` file `_<id>_<rand>.jpg` aug offline `256px`; `2` grup konflik SHA-256 (`cataract`↔`glaucoma`) |
+| **Kebocoran Lintas Dataset (Verifikasi 2-Tahap)** | **`1.827`** pasangan terverifikasi ke `gunavenkatdoddi-kaggle` (**0** ke `FD3611`) | **`0`** pasangan ke `OIA-ODIR` maupun `gunavenkatdoddi-kaggle` | **`1.678`** nama file identik dari `OIA-ODIR Training Set` (`1.009` pasien) + `15` pasangan *near-duplicate* ke `OIA-ODIR On-site/Off-site Test` |
+| **Status Kelayakan** | **Tulang Punggung & Benchmark Uji Emas** | **Suplemen Selektif (`DR` & `NORMAL` Valid CSV saja)** | **Hanya Suplemen Non-Duplikat (Utamakan HD PNG `cataract`/`glaucoma`)** |
 
-### 5.2 Kode Template & Script Acuan yang Sudah Ada
-Anda **tidak perlu menulis dari nol**. Tiga file di `experiments/mobilenetv2_scratch/` sudah berkualitas baik dan dapat dijadikan template:
-1. `train_mobilenetv2.py` (baris 1–241): Sudah mengimplementasikan `set_seed(42)` deterministik, `AdamW`, `CrossEntropyLoss(label_smoothing=0.05)`, `CosineAnnealingLR`, mixed-precision `torch.amp.autocast` + `GradScaler`, *early stopping* berbasis `val_macro_f1`, serta format checkpoint `.pt` yang kompatibel dengan backend. *(Catatan: baris 18 masih memuat `DATASET_DIR = PROJECT_ROOT / "dataset2_balanced"`, sehingga script baru wajib menggunakan path `PROJECT_ROOT / "datasets" / ...` yang bisa dikonfigurasi via argumen CLI).*
-2. `evaluate_mobilenetv2.py` (baris 1–194): Sudah menghitung laporan klasifikasi lengkap (`scikit-learn`), *confusion matrix* PNG, benchmark latensi CPU + Grad-CAM 20 sampel, dan hash SHA-256 checkpoint ke `metrics.json`. *(Catatan: baris 22 juga masih menunjuk ke `PROJECT_ROOT / "dataset2_balanced"`).*
-3. `gradcam.py` (baris 1–87): Kelas `GradCAM` dan fungsi `overlay_heatmap` bersifat *model-agnostic* (dapat langsung dipakai untuk ResNet-50 selama parameter `target_layer` disesuaikan).
+### 4.2 Kode Template Acuan yang Tersedia
+- `experiments/common/audit_dataset.py`: Sudah menyediakan parser `.xlsx` `OIA-ODIR` berbasis atribut referensi sel (`r="E2"`), pembacaan `fd3611_master_metadata.csv`, `crop_fundus_fov()`, komposit aman `RGBA -> RGB`, serta deteksi *near-duplicate* 2-tahap yang dapat diimpor ulang oleh builder dataset training.
+- `experiments/mobilenetv2_scratch/train_mobilenetv2.py` (241 baris), `evaluate_mobilenetv2.py` (194 baris), dan `gradcam.py` (87 baris): Sudah memuat template *deterministic seed*, AMP FP16, `AdamW`, `CosineAnnealingLR`, *early stopping* berbasis `val_macro_f1`, benchmark latensi CPU, dan `GradCAM` yang *model-agnostic*. *(Catatan: `train_mobilenetv2.py:18` dan `evaluate_mobilenetv2.py:22` masih merujuk ke path lama `/dataset2_balanced`, sehingga script baru wajib membaca dari manifest dataset bersih).*
 
-### 5.3 Temuan Potensi Masalah Teknis Sejak Dini (*Early Risk Identification*)
+### 4.3 Potensi Masalah Teknis Kritis untuk MobileNetV2 & ResNet-50
+1. **Bahaya *Shortcut Learning* dari Sub-Sumber Campuran (`gunavenkatdoddi-kaggle`):**
+   ResNet-50 (~23,5 juta parameter) akan sangat mudah mempelajari korelasi palsu dari asal sub-sumber (`DR` = EyePACS `.jpeg` dengan `Mean R/B = 2.02` & sudut terang pada 104 citra; `normal` = OIA-ODIR `.jpg`; `cataract`/`glaucoma` = 1.240 file augmentasi `256×256` + 29 citra tepi putih `cMean=255.0`). Jangan melatih model secara mentah pada `gunavenkatdoddi-kaggle`.
+2. **Kebocoran Lintas Dataset & Pasien (`OIA-ODIR` ↔ `gunavenkatdoddi-kaggle`):**
+   Menggabungkan `gunavenkatdoddi-kaggle` ke `train` tanpa menghapus seluruh 1.678+ berkas duplikat OIA-ODIR (serta pasangan *verified near-duplicate* ke `On-site`/`Off-site Test Set`) akan merusak validitas evaluasi. Selain itu, di internal `OIA-ODIR` ditemukan pula pasangan *near-duplicate* lintas split (`480` pasangan) yang wajib dibersihkan sebelum finalisasi split.
+3. **Penanganan Aman Mode `RGBA` pada `FD3611`:**
+   Seluruh 3.611 citra `FD3611` bertipe `RGBA` transparan. Wajib gunakan `Image.alpha_composite(black_bg, rgba).convert("RGB")` pada DataLoader agar sudut gambar selalu konsisten hitam `(0, 0, 0)` sama seperti `OIA-ODIR` dan foto kamera klinis Faskes.
+4. **Perbedaan Praproses Normalisasi (*From Scratch* vs *Pretrained ImageNet*):**
+   Di PyTorch `torchvision`, baik `MobileNet_V2_Weights.IMAGENET1K_V2` maupun `ResNet50_Weights.IMAGENET1K_V2` sama-sama memakai input RGB `[0.0, 1.0]` dengan normalisasi ImageNet (`mean=[0.485, 0.456, 0.406]`, `std=[0.229, 0.224, 0.225]`). Jika melatih *from scratch* (`weights=None`), hitung `train_mean`/`train_std` eksak khusus dari manifest `train` bersih, lalu simpan ke dalam checkpoint `.pt` agar `ai_service.py:121-133` otomatis sinkron.
+5. **Perbedaan Arsitektur, Classifier, Target Layer Grad-CAM, & Ukuran File `.pt`:**
 
-#### A. Jebakan Teknis pada Dataset Baru `datasets/Retinal Fundus Images/` (PENTING)
-1. **Folder `other/` Memecah Kontrak 4 Kelas jika Memakai `ImageFolder` Polos:**
-   - Memanggil `datasets.ImageFolder("datasets/Retinal Fundus Images/train")` secara langsung akan membaca `other/` sebagai **kelas ke-5** (`num_classes=5`), yang tidak kompatibel dengan `db/init.sql:84`, `triage.py`, dan `ai_service.py`. Gunakan *custom `Dataset`* yang hanya membaca 4 folder target (`Cataract`, `Diabetic_Retinopathy`, `Glaucoma`, `Normal_Fundus`) dan memetakannya ke indeks `0..3` sesuai `DEFAULT_CLASS_TO_IDX`.
-2. **Kebocoran 49 Citra `train` ↔ `val` & Split `val` yang Sangat Kecil dan Timpang:**
-   - Sebanyak **49 file identik** (contoh: `Severe DR4366_left_0_7757.jpeg`, `Severe DR4374_right_0_3206.jpeg`) ada sekaligus di `train/Diabetic_Retinopathy` dan `val/Diabetic_Retinopathy` (~23% dari 211 citra `val/Diabetic_Retinopathy`).
-   - Selain itu, split `val` 4-kelas hanya berukuran **333 citra** (dengan `val/Cataract` hanya **24 citra** dan `val/Glaucoma` hanya **44 citra** — rasio timpang `8,8:1` terhadap `DR`). Melakukan *early stopping* pada `val` sekecil ini (dan bocor) berisiko menghasilkan *validation macro-F1* yang fluktuatif/bias.
-   - **Solusi yang direkomendasikan:** Hapus/eksklusikan 49 duplikat tersebut dari `train` (atau dedup berdasarkan SHA-256 + group pasien dari prefix nama file seperti `DR4366` agar tidak ada *patient-level leakage* antara `train` dan `val`!), dan pertimbangkan membangun split `val` terstratifikasi yang lebih representatif (mis. 10–15% per kelas dari citra unik non-augmentasi) sambil menjaga `test` (963 citra, **0 duplikat**) tetap murni *untouched* sebagai *final benchmark*.
-3. **Ketidakseimbangan Kelas & Indikasi Augmentasi Offline di `train`:**
-   - Pada `train` 4-kelas (`36.352` citra), `Normal_Fundus` (`13.205`) hampir **2× lipat** `Cataract` (`6.845`), dan pola nama file seperti `Severe DR4366_left_0_7757.jpeg` menunjukkan sebagian besar `train` sudah melalui augmentasi offline. Gunakan augmentasi *on-the-fly* yang moderat (hindari distorsi warna/rotasi ekstrem berlebih) dan gunakan `class_weight` pada `CrossEntropyLoss` (atau `WeightedRandomSampler`) agar recall kelas minoritas (`KATARAK` & `GLAUKOMA`) optimal.
-4. **Throughput I/O & Waktu Training pada 36.352 Citra Resolusi Tinggi (`512–1024px`):**
-   - Ukuran `train` 4-kelas pada `Retinal Fundus Images` **~7× lebih besar** dan resolusi file mentah **4×–20× lebih besar** pikselnya daripada `dataset2_balanced`. Pada RTX 3050 6GB di Windows, aktifkan `num_workers=4`, `persistent_workers=True`, `pin_memory=True`, dan `torch.amp.autocast("cuda")` agar GPU tidak *starved* menunggu decode JPEG di CPU.
-
-#### B. Masalah Integritas Data pada Dataset Lama `datasets/dataset2_balanced/` (KRITIS)
-Hasil audit hash SHA-256 terhadap seluruh **6.086 file** di `datasets/dataset2_balanced/` menemukan **128 duplikat identik *byte-for-byte***:
-- **125 Konflik Label Antar-Kelas:** **120 pasang gambar identik** berlabel ganda `glaucoma` dan `normal` di `train` (penyebab utama recall `GLAUKOMA` baseline hanya **66,18%** di `metrics.json:23-28`), serta **5 pasang** `diabetic_retinopathy` ↔ `glaucoma`.
-- **3 Kebocoran Berkas Identik `val` ↔ `test` dengan Label Berbeda:** `test/DR/DR807.jpg == val/glaucoma/Glaucoma810.jpg`, `test/glaucoma/Glaucoma1058.jpg == val/normal/Healthy10.jpg`, dan `test/normal/Healthy523.jpg == val/glaucoma/Glaucoma371.jpg`.
-- **Bias Augmentasi Offline:** `train/cataract` terdiri dari **78,5% citra `aug_*`** (1.020/1.300), serta `val/cataract` dan `test/cataract` masing-masing memuat 16 file `aug_*.jpg`.
-- **Kesimpulan Strategis:** Penambahan `datasets/Retinal Fundus Images/` merupakan langkah yang **sangat tepat**, karena dataset baru ini memiliki **0 konflik label antar-kelas**, resolusi jauh lebih tinggi (`512–1024px`, sesuai standar `MIN_RECOMMENDED_PX = 512` di `backend/app/config.py:31`!), dan jumlah sampel `Glaucoma` yang jauh lebih kaya (`8.390` train, `156` test) untuk mengatasi bottleneck recall `GLAUKOMA` (`66,18%` -> target `>= 80%`).
-
-#### C. Perbedaan Praproses Normalisasi: *From Scratch* vs *Pretrained ImageNet*
-- Di ekosistem **PyTorch `torchvision`** (berbeda dari TensorFlow/Keras), praproses bawaan `MobileNet_V2_Weights.IMAGENET1K_V1/V2` dan `ResNet50_Weights.IMAGENET1K_V1/V2` **seragam**: menerima tensor RGB `[0.0, 1.0]` dengan normalisasi ImageNet:
-  - `IMAGENET_MEAN = [0.485, 0.456, 0.406]`
-  - `IMAGENET_STD  = [0.229, 0.224, 0.225]`
-- Baseline `train_mobilenetv2.py:20-21` menggunakan statistik empiris `dataset2_balanced` (`TRAIN_MEAN = [0.5773, 0.3808, 0.2381]`, `TRAIN_STD = [0.3007, 0.2228, 0.2011]`) karena dilatih murni dari nol (`weights=None`).
-- **Aturan kritis:**
-  - Untuk **Transfer Learning (Pretrained ImageNet)** pada MobileNetV2 & ResNet-50, gunakan `IMAGENET_MEAN` & `IMAGENET_STD`, lalu simpan nilai tersebut ke `ckpt["train_mean"]` dan `ckpt["train_std"]` (karena `ai_service.py:121-133` otomatis membaca statistik dari checkpoint `.pt`).
-  - Untuk **From Scratch (`weights=None`)** di `Retinal Fundus Images`, hitung terlebih dahulu `mean` & `std` kanal RGB khusus split `train` 4-kelas dari `Retinal Fundus Images` (jangan meminjam statistik `dataset2_balanced` secara mentah).
-
-#### D. Perbedaan Struktur Classifier, Target Layer Grad-CAM, & Ukuran Checkpoint (MobileNetV2 vs ResNet-50)
 | Aspek Teknis (`torchvision.models`) | MobileNetV2 (`mobilenet_v2`) | ResNet-50 (`resnet50`) | Risiko jika Tidak Disesuaikan |
 | :--- | :--- | :--- | :--- |
-| **Jumlah Parameter (4 kelas)** | ~2,23 Juta | ~23,52 Juta (~10,5× lebih besar) | ResNet-50 butuh regularisasi & LR tepat (`1e-4` saat fine-tuning) |
-| **Layer Classifier Terakhir** | `model.classifier[1]` (`Linear(1280, 4)`) | `model.fc` (`Linear(2048, 4)`) | `AttributeError` saat mengganti head transfer learning |
-| **Target Layer Grad-CAM** | `model.features[-1]` (output `7x7`, `1280` ch) | **`model.layer4[-1]`** (output `7x7`, `2048` ch) | **`AttributeError: 'ResNet' object has no attribute 'features'`** di `evaluate` & `ai_service.py:153` |
-| **Ukuran Checkpoint (`state_dict`)** | ~8,8 MB | **~94 – 98 MB** | Mendekati **hard limit GitHub 100 MB/file**! Jika menyimpan optimizer state (~280 MB), `git push` akan ditolak GitHub |
-| **Estimasi Latensi CPU + Grad-CAM** | ~172 ms (terukur di `metrics.json:118`) | ~500 – 900 ms | Masih aman di bawah batas `NFR-PER-01` (`<= 5.000 ms`) |
+| **Jumlah Parameter (4 kelas)** | ~2,23 Juta | ~23,52 Juta (~10,5× lebih besar) | ResNet-50 mudah *overfit* & butuh LR lebih kecil (`1e-4` saat fine-tuning) |
+| **Layer Classifier Terakhir** | `model.classifier[1]` (`Linear(1280, 4)`) | `model.fc` (`Linear(2048, 4)`) | `AttributeError` saat mengganti head klasifikasi |
+| **Target Layer Grad-CAM** | `model.features[-1]` (`7×7`, `1280` ch) | **`model.layer4[-1]`** (`7×7`, `2048` ch) | **`AttributeError: 'ResNet' object has no attribute 'features'`** di evaluasi & `ai_service.py:153` |
+| **Ukuran Checkpoint (`state_dict`)** | ~8,8 MB | **~94 – 98 MB** | Mendekati batas **100 MB/file GitHub**! Jangan simpan `optimizer.state_dict()` (~280 MB) dan masukkan `*.pt` eksperimen besar ke `.gitignore` |
+| **Estimasi Latensi CPU + Grad-CAM** | ~172 ms (terukur di baseline) | ~500 – 900 ms | Tetap aman di bawah batas `NFR-PER-01` (`<= 5.000 ms`) |
 
 ---
 
-## 6. Rekomendasi Langkah Kerja Prioritas
+## 5. Rekomendasi Langkah Kerja Prioritas
 
-Berikut adalah **5 langkah konkret pertama** yang paling aman dan logis untuk dikerjakan di branch `image-clasification`:
-
-1. **Siapkan Virtual Environment Python 3.12 + PyTorch CUDA & Konfirmasi Status Git `dataset2_balanced/`**
-   - Buat `.venv` lokal berbasis CPython 3.12 (`uv venv .venv --python 3.12`), instal PyTorch CUDA untuk **RTX 3050 6GB** beserta `torchvision`, `scikit-learn`, `matplotlib`, `pillow`, dan `opencv-python-headless`, lalu simpan daftar dependensi ke `experiments/requirements-ml.txt`.
-   - `.gitignore` kini sudah memuat `datasets/`. Komunikasikan dengan tim sebelum meng-commit penghapusan tracking lama `dataset2_balanced/` agar tidak ada anggota tim yang kaget saat `git pull`.
-
-2. **Bangun Data Loader 4-Kelas & Pipeline Sanitasi untuk `datasets/Retinal Fundus Images/`**
-   - Buat modul loader bersama (mis. `experiments/common/dataset.py`) yang mendukung pemilihan dataset (`--dataset rfi` atau `--dataset dataset2`) tanpa mengubah struktur file mentah di `datasets/`.
-   - Untuk `Retinal Fundus Images`: (a) **eksklusikan folder `other/`**, (b) petakan nama folder `Cataract`, `Diabetic_Retinopathy`, `Glaucoma`, `Normal_Fundus` ke indeks kanonik `0..3` & label SRS (`KATARAK`, `DR`, `GLAUKOMA`, `NORMAL`), (c) **buang 49 duplikat `train`↔`val` pada `Diabetic_Retinopathy`** dari `train` (dan cek pengelompokan ID pasien agar tidak bocor antara `train` dan `val`), serta (d) gunakan `CrossEntropyLoss` berbobot (*class weights*) untuk mengatasi ketimpangan `Normal_Fundus` (13.205) vs `Cataract` (6.845).
-
-3. **Bangun Script Training & Evaluasi Modular (MobileNetV2 vs ResNet-50) + Kurva Loss/Accuracy**
-   - Buat folder terisolasi di bawah `experiments/` (mis. `experiments/mobilenetv2_rfi/` dan `experiments/resnet50_rfi/` atau skema `pretrained` vs `scratch`), sambil membiarkan `experiments/mobilenetv2_scratch/outputs/best_mobilenetv2.pt` utuh sebagai baseline sistem.
-   - Simpan `history.json` dan hasilkan grafik `training_curves.png` (Loss, Accuracy, Macro-F1 per epoch) secara otomatis.
-   - Pastikan target layer Grad-CAM dinamis (`model.features[-1]` untuk MobileNetV2, `model.layer4[-1]` untuk ResNet-50), panjang `model_version` `<= 30` karakter, hanya menyimpan `model_state_dict` (tanpa state optimizer), dan atur `.gitignore` untuk file bobot eksperimen berukuran besar (`>50 MB`) agar tidak memblokir `git push`.
-
-4. **Jalankan Komparasi *Head-to-Head* pada `test` Split `Retinal Fundus Images` (963 Citra) & Cross-Evaluation**
-   - Latih MobileNetV2 dan ResNet-50 dengan `SEED = 42` pada split `train`/`val` yang sama, lalu evaluasi keduanya pada split `test` (`963` citra 4-kelas, 0 duplikat) menggunakan metrik: **Test Accuracy** (target SRS `>= 85%`), **Macro Precision / Recall / F1-Score**, **Per-Class Recall** (khususnya `GLAUKOMA` target `>= 80%` & `DR`), **Latensi CPU + Grad-CAM** (`<= 5.000 ms`), **Ukuran Model (MB)**, serta evaluasi visual 20 sampel **Grad-CAM**.
-   - *(Nilai tambah riset)* Uji pula generalisasi lintas dataset (*cross-dataset evaluation*) pada subset bersih `datasets/dataset2_balanced/test` untuk membuktikan ketahanan model terhadap variasi kamera fundus.
-
-5. **Adaptasi `ai_service.py` (Tahap Akhir Integrasi Model Terbaik) & Verifikasi `pytest`**
-   - Setelah model pemenang terpilih, perbarui `backend/app/services/ai_service.py` (baris 124 & 153) agar mendukung pembacaan key `ckpt.get("architecture", "mobilenet_v2")` secara dinamis (termasuk target layer Grad-CAM `layer4[-1]` bila ResNet-50 terpilih) tanpa mengubah skema `InferenceOutput`.
-   - Jalankan `pytest backend/tests/` untuk memverifikasi seluruh alur API, `TriageEngine`, dan generator PDF lulus 100% sebelum *merge* ke `main`.
+1. **Setup Virtual Environment Python 3.12 + PyTorch CUDA (`RTX 3050 6GB`):**
+   - Buat `.venv` lokal memakai `uv venv .venv --python 3.12`, instal PyTorch CUDA, `torchvision`, `scikit-learn`, `matplotlib`, `pillow`, dan `opencv-python-headless`, lalu dokumentasikan di `experiments/requirements-ml.txt`.
+2. **Bangun Script Pembuat Manifest Dataset Bersih (`experiments/common/build_manifest.py`):**
+   - Pertahankan **folder `datasets/` tetap *read-only***; simpan hasil kurasi sebagai file manifest (`train`/`val`/`test`) yang memuat:
+     - **Hold-out `test` emas:** `OIA-ODIR On-site Test Set` + `Off-site Test Set` (hanya 4 kelas SRS bersih *eye-level*, buang 5 non-fundus, 16 praproses khusus, dan komorbiditas).
+     - **`train` & `val` (patient-grouped stratified 85/15):** `OIA-ODIR Training Set` (4 kelas SRS bersih *eye-level*) + suplemen **hanya ke `train`** berupa `FD3611` valid CSV (`DR` 329 + subset `Normal` valid CSV) dan suplemen HD PNG non-duplikat dari `gunavenkatdoddi-kaggle` (`cataract_*.png` & `Glaucoma_*.png`) setelah membuang seluruh duplikat SHA-256 & *verified near-duplicate* terhadap `val`/`test`.
+3. **Bangun Pipeline Training & Evaluasi Terpadu untuk MobileNetV2 vs ResNet-50:**
+   - Gunakan *class-weighted* `CrossEntropyLoss` (atau `WeightedRandomSampler`) untuk menangani ketimpangan kelas (`GLAUKOMA` & `KATARAK`), `SEED = 42`, komposit `RGBA -> RGB` latar hitam, serta *early stopping* berbasis **`val_macro_f1`**.
+   - Simpan otomatis `history.json`, grafik `training_curves.png` (Loss, Accuracy, Macro-F1), `confusion_matrix.png`, `metrics.json`, dan 20 sampel visual `gradcam_samples/` dengan target layer dinamis (`features[-1]` vs `layer4[-1]`) serta `model_version <= 30` karakter.
+4. **Jalankan Eksperimen *Head-to-Head* & Bandingkan Metrik Klinis SRS:**
+   - Evaluasi MobileNetV2 vs ResNet-50 pada *hold-out test set* identik berdasarkan: **Test Accuracy** (`>= 85%`), **Macro F1-Score**, **Per-Class Recall** (prioritas utama mengangkat `GLAUKOMA` dari `66,18%` → `>= 80%`), **Latensi CPU + Grad-CAM** (`<= 5.000 ms`), ukuran file `.pt`, dan kualitas klinis peta perhatian Grad-CAM.
+5. **Integrasi Model Pemenang ke `ai_service.py` (Tahap Akhir) & Uji E2E:**
+   - Setelah model pemenang ditetapkan, adaptasi `backend/app/services/ai_service.py` (baris 124 & 153) agar membaca key `"architecture"` secara dinamis (`mobilenet_v2` maupun `resnet50`) tanpa mengubah kontrak `InferenceOutput`, lalu jalankan `pytest backend/tests/` untuk memastikan seluruh alur screening, triase `T-1..T-5`, dan PDF tetap lulus 100%.

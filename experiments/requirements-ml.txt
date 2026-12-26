@@ -1,0 +1,35 @@
+# ==============================================================================
+# IrisVision AI — Dependensi Eksperimen Deep Learning CNN (MobileNetV2 & ResNet-50)
+# Target Environment : Python 3.12 + NVIDIA CUDA 12.6 (diuji pada RTX 3050 6GB)
+# ==============================================================================
+# Cara Reproduksi (disarankan menggunakan uv dari root repositori):
+#   1. uv venv .venv --python 3.12
+#   2. uv pip install --python .venv\Scripts\python.exe -r experiments/requirements-ml.txt
+#
+# Alternatif menggunakan pip standar (setelah aktivasi .venv):
+#   pip install -r experiments/requirements-ml.txt
+#
+# Catatan Reproduksibilitas Tim:
+# - Indeks resmi PyTorch CUDA 12.6 disertakan via --extra-index-url dan versi
+#   +cu126 dikunci eksplisit agar installer di Windows tidak memilih build
+#   CPU-only dari PyPI standar.
+# - Jika anggota tim menjalankan pada perangkat TANPA GPU NVIDIA (CPU-only),
+#   instal torch & torchvision terlebih dahulu dari indeks CPU:
+#   uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# ==============================================================================
+
+--extra-index-url https://download.pytorch.org/whl/cu126
+
+# Deep Learning Framework (CUDA 12.6 build untuk akselerasi GPU NVIDIA)
+torch==2.14.1+cu126
+torchvision==0.29.1+cu126
+
+# Pemrosesan Citra & Komputasi Numerik (selaras dengan backend/requirements.txt)
+numpy>=2.0.0
+pillow>=11.0.0
+opencv-python-headless>=4.10.0
+
+# Manajemen Manifest Data, Evaluasi Metrik, & Visualisasi Eksperimen
+pandas>=2.2.0
+scikit-learn>=1.5.0
+matplotlib>=3.9.0

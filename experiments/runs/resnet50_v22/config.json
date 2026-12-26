@@ -1,0 +1,95 @@
+{
+  "trained_at": "2026-12-26T12:47:56",
+  "model_version": "ResNet50-tl-v2.2",
+  "architecture": "resnet50",
+  "checkpoint_sha256": "f7899675c7a18b3d502d5f0cbb8d67b2f9815132a65e90bb9f5965ec44f2b5f7",
+  "pretrained_weights": "ResNet50_Weights.IMAGENET1K_V2",
+  "manifest_path": "experiments/common/dataset_manifest.csv",
+  "train_samples": 5504,
+  "train_class_counts": {
+    "cataract": 369,
+    "diabetic_retinopathy": 1518,
+    "glaucoma": 590,
+    "normal": 3027
+  },
+  "airogs_subsampling": {
+    "enabled": true,
+    "seed": 42,
+    "max_airogs_rg": 300,
+    "original_airogs_rg": 600,
+    "kept_airogs_rg": 300,
+    "dropped_airogs_rg": 300,
+    "kept_by_subset": {
+      "EyePACS-DEV": 150,
+      "EyePACS-TRAIN": 150
+    },
+    "other_train_records_untouched": 5204
+  },
+  "val_samples": 747,
+  "total_parameters": 23516228,
+  "hyperparameters": {
+    "epochs_warmup": 4,
+    "epochs_finetune": 30,
+    "epochs_ran": 27,
+    "stopped_early": true,
+    "batch_size": 12,
+    "grad_accum_steps": 2,
+    "effective_batch_size": 24,
+    "lr_warmup": 0.001,
+    "lr_backbone": 3e-05,
+    "lr_head": 0.0002,
+    "lr_finetune": 3e-05,
+    "weight_decay": 0.01,
+    "dropout": 0.3,
+    "optimizer": "AdamW(weight_decay=1e-02)",
+    "scheduler": "CosineAnnealingLR(eta_min=1e-6)",
+    "loss_type": "focal",
+    "focal_gamma": 1.5,
+    "weight_mode": "sqrt_dr_boost",
+    "dr_weight_mult": 1.35,
+    "weight_cap": 2.2,
+    "class_weights": [
+      1.204431,
+      1.04367,
+      1.204431,
+      0.547469
+    ],
+    "label_smoothing": 0.05,
+    "patience": 9,
+    "seed": 42,
+    "input_size": 384,
+    "use_fov_crop": true,
+    "fov_threshold": 12,
+    "use_circular_mask": true,
+    "circular_mask_ratio": 0.96,
+    "max_airogs_rg": 300,
+    "augmentation": "RandomHorizontalFlip(0.5) + RandomAffine(deg=20, trans=0.05, scale=0.90..1.08, fill=0) + ColorJitter(0.15,0.15,0.10,0.02) [NO GaussianBlur]",
+    "normalize_mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "normalize_std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "hardware_and_runtime": {
+    "device": "cuda",
+    "gpu_name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "amp_mixed_precision": true,
+    "peak_vram_mb": 2049.85,
+    "total_training_seconds": 4163.45
+  },
+  "best_validation": {
+    "best_epoch": 18,
+    "best_train_macro_f1": 0.870442,
+    "best_val_macro_f1": 0.689697,
+    "overfitting_gap_at_best_epoch": 0.180745,
+    "best_val_acc": 0.7751,
+    "checkpoint_path": "experiments/runs/resnet50_v22/best_model.pt",
+    "checkpoint_size_mb": 90.0,
+    "checkpoint_sha256": "f7899675c7a18b3d502d5f0cbb8d67b2f9815132a65e90bb9f5965ec44f2b5f7"
+  }
+}

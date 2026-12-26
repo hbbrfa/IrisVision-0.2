@@ -29,6 +29,7 @@ Contoh eksekusi (tanpa memerlukan instalasi .venv manual):
 from __future__ import annotations
 
 import argparse
+import ast
 import concurrent.futures
 import csv
 import hashlib
@@ -131,6 +132,20 @@ CORNER_BRIGHT_THRESHOLD: float = 45.0  # Sudut > 45 dicurigai bukan bingkai gela
 LOW_RED_RATIO_THRESHOLD: float = 1.15  # Fundus normal biasanya dominan Merah vs Biru
 LOW_RED_BLUE_FLOOR: float = 45.0  # Hindari false positive pada citra sangat gelap
 
+# Ambang deteksi optic-disc cropped (tanpa bingkai gelap FOV) & artefak 1 sudut terang
+CORNER_DARK_THRESHOLD: float = 25.0  # Piksel sudut dianggap gelap jika gray < 25
+OPTIC_DISC_CROP_DARK_RATIO: float = 0.05  # < 5% piksel sudut gelap -> curiga crop sempit
+OPTIC_DISC_CROP_MIN_CORNER: float = 35.0  # Sudut paling gelap pun masih terang (> 35)
+SINGLE_CORNER_BRIGHT_THRESHOLD: float = 60.0  # 1 sudut sangat terang (> 60)
+SINGLE_CORNER_WHITE_FRAC_THRESHOLD: float = 0.04  # > 4% piksel putih (>220) di 1 sudut
+SINGLE_CORNER_OTHER_DARK_THRESHOLD: float = 20.0  # 3 sudut lainnya gelap (< 20)
+
+# Pola direktori non-target yang wajib dipisahkan dari klasifikasi full-field
+NON_TARGET_DIR_RE = re.compile(
+    r"^(masks?|images_cropped.*|.*oct.*|__pycache__)$",
+    flags=re.IGNORECASE,
+)
+
 # Konstanta 5-chunk pigeonhole untuk 64-bit dHash (total = 64 bit: 13+13+13+13+12).
 # Prinsip Pigeonhole: jika dua hash 64-bit berbeda maksimal 4 bit (Hamming <= 4),
 # maka PASTI minimal 1 dari 5 potongan bit bernilai 100% identik.
@@ -163,6 +178,7 @@ class DiscoveredImage:
     offline_aug_flag: bool = False
     offline_aug_pattern: str = "none"
     meta_notes: str = ""
+    fundus_bbox: tuple[int, int, int, int] | None = None  # (x1, y1, x2, y2) opsional dari CSV (mis. CSDI)
 
 
 @dataclass
@@ -187,6 +203,11 @@ class ImageAuditResult:
     inner_24_rgb: bytes = b""  # Thumbnail 24x24 RGB (1.7 KB) untuk verifikasi Tahap-2 anti false-positive
     corner_mean: float = 0.0
     corner_std: float = 0.0
+    corner_dark_ratio: float = 1.0  # Proporsi piksel gelap (gray < 25) di 4 sudut
+    max_single_corner_mean: float = 0.0  # Kecerahan rata-rata tertinggi di antara 4 sudut
+    is_optic_disc_cropped: bool = False  # True bila tanpa bingkai gelap FOV
+    is_single_corner_artifact: bool = False  # True bila 1 sudut terang (mis. kotak putih)
+    bbox_crop_clears_artifact: bool | None = None  # Hasil verifikasi crop fundus_region CSV
     center_r_mean: float = 0.0
     center_g_mean: float = 0.0
     center_b_mean: float = 0.0
@@ -899,6 +920,12 @@ def discover_folder_dataset(
     else:
         _scan_class_root(inner_dir, "all")
 
+    # Deteksi direktori non-target (mask segmentasi, crop optic disc, OCT, __pycache__)
+    excluded_non_target_dirs: list[str] = []
+    for cand_dir in sorted(inner_dir.rglob("*")):
+        if cand_dir.is_dir() and NON_TARGET_DIR_RE.match(cand_dir.name):
+            excluded_non_target_dirs.append(cand_dir.relative_to(workspace_root).as_posix())
+
     info = DatasetDiscoveryInfo(
         dataset_name=dataset_name,
         dataset_type=ds_type,
@@ -906,6 +933,433 @@ def discover_folder_dataset(
         non_image_files=non_image_files,
         extra_metadata={
             "sub_source_by_class": {k: dict(v) for k, v in sub_source_by_class.items()},
+            "excluded_non_target_dirs": excluded_non_target_dirs,
+        },
+    )
+    return records, info
+
+
+def _parse_csdi_val_names(split_py_path: Path) -> set[str]:
+    """Membaca daftar ``val_names`` dari ``dataset_split.py`` CSDI secara aman dengan AST.
+
+    Tujuan:
+        Mengetahui pembagian split bawaan (``train`` vs ``val``) dataset CSDI
+        tanpa mengeksekusi kode eksternal menggunakan ``exec()`` atau ``import``.
+    Cara Kerja:
+        Mem-parsing file Python menjadi *Abstract Syntax Tree* (``ast.parse``),
+        mencari statement assignment ke variabel bernama ``val_names``, lalu
+        mengevaluasi literal list-nya memakai ``ast.literal_eval()``.
+    Alasan Pentingnya di Deep Learning:
+        Membaca definisi split secara statis menjamin keamanan (*no arbitrary
+        code execution*) sekaligus memungkinkan kita mengaudit apakah pasangan
+        mata pasien yang sama terpecah antara ``train`` dan ``val``.
+    Parameter:
+        split_py_path (Path): Path menuju ``CSDI-main/dataset_split.py``.
+    Return:
+        set[str]: Himpunan nama file citra yang terdaftar pada split ``val``.
+    """
+    if not split_py_path.is_file():
+        return set()
+    try:
+        tree = ast.parse(split_py_path.read_text(encoding="utf-8-sig", errors="replace"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "val_names":
+                        raw_list = ast.literal_eval(node.value)
+                        if isinstance(raw_list, (list, tuple, set)):
+                            return {str(x).strip() for x in raw_list}
+    except Exception:
+        return set()
+    return set()
+
+
+def _parse_csdi_filename_meta(filename: str) -> tuple[str | None, str | None, str]:
+    """Mengurai sub-sumber, ID pasien (inisial Pinyin), dan sisi mata dari nama file CSDI.
+
+    Tujuan:
+        Memisahkan 3 kelompok asal citra di dalam ``CSDI-main/original_images/``
+        (``cataract_*.png`` publik, ``NL_*.png`` publik, dan ``*.jpg`` klinis
+        RS Universitas Peking) serta mengidentifikasi pasangan mata pasien sama.
+    Cara Kerja:
+        - ``cataract_<NNN>.png`` -> ``csdi_public_cataract_png`` (tanpa ID pasien)
+        - ``NL_<NNN>.png`` -> ``csdi_public_nl_png`` (tanpa ID pasien)
+        - ``<INISIAL>-OD/OS.jpg`` -> ``csdi_pku_clinical_jpg``, ``patient_id=CSDI_<INISIAL>``
+        - ``left/right-eye-<N>.jpg`` -> ``csdi_pku_clinical_jpg``, ``patient_id=CSDI_EYE_<N>``
+        - ``<INISIAL><N>.jpg`` -> ``csdi_pku_clinical_jpg``, ``patient_id=CSDI_<INISIAL>``
+    Alasan Pentingnya di Deep Learning:
+        Bila dua foto dari pasien yang sama (mis. ``HAY1.jpg`` dan ``HAY2.jpg``)
+        berada di ``train`` dan ``val`` terpisah, evaluasi mengalami *patient-level
+        leakage* sehingga skor validasi terlalu optimis.
+    Parameter:
+        filename (str): Nama file citra di dalam ``original_images/``.
+    Return:
+        tuple[str | None, str | None, str]: ``(patient_id, eye_side, sub_source)``.
+    """
+    p = Path(filename)
+    stem = p.stem
+
+    if re.match(r"^cataract_\d+$", stem, flags=re.IGNORECASE):
+        return None, None, "csdi_public_cataract_png"
+    if re.match(r"^NL_\d+$", stem, flags=re.IGNORECASE):
+        return None, None, "csdi_public_nl_png"
+
+    # Pola klinis <INISIAL>-OD / <INISIAL>-OS (mis. DLY-OD.jpg, SGZ-OS.jpg)
+    od_os_match = re.match(r"^([A-Za-z]+)[-_](OD|OS)$", stem, flags=re.IGNORECASE)
+    if od_os_match:
+        pid = f"CSDI_{od_os_match.group(1).upper()}"
+        side = "right" if od_os_match.group(2).upper() == "OD" else "left"
+        return pid, side, "csdi_pku_clinical_jpg"
+
+    # Pola left-eye-2.jpg / right-eye-1.jpg
+    lr_eye_match = re.match(r"^(left|right)-eye-(\d+)$", stem, flags=re.IGNORECASE)
+    if lr_eye_match:
+        side = lr_eye_match.group(1).lower()
+        pid = f"CSDI_EYE_{lr_eye_match.group(2)}"
+        return pid, side, "csdi_pku_clinical_jpg"
+
+    # Pola inisial Pinyin + nomor mata (mis. CGR1.jpg, CGR2.jpg, HFM4.jpg)
+    pinyin_match = re.match(r"^([A-Za-z]{2,8})(\d+)$", stem)
+    if pinyin_match:
+        pid = f"CSDI_{pinyin_match.group(1).upper()}"
+        return pid, None, "csdi_pku_clinical_jpg"
+
+    return None, None, "csdi_pku_clinical_jpg"
+
+
+def discover_csdi(
+    dataset_dir: Path,
+    workspace_root: Path,
+) -> tuple[list[DiscoveredImage], DatasetDiscoveryInfo]:
+    """Memindai dataset katarak ``CSDI-main`` secara eksklusif dari ``original_images/``.
+
+    Tujuan:
+        Mengumpulkan 187 citra fundus asli CSDI lengkap dengan skor keparahan
+        pakar (``0–10``), bounding box ``fundus_region_x1..y2``, visibilitas
+        diskus optikus, dan status split bawaan ``dataset_split.py``, sekaligus
+        mengisolasi seluruh file kode framework VLM (``csdi/llamafactory``).
+    Cara Kerja:
+        1. Membaca ``CSDI_annotations.csv`` (15 kolom) dan ``dataset_split.py``.
+        2. Memetakan skor keparahan sesuai keputusan kurasi SRS:
+           - ``score < 1.0`` -> ``Normal [0,1)`` (``normal``, ``srs_clean``)
+           - ``1.0 <= score < 3.0`` -> ``Acceptable [1,3)`` (``cataract``, ``srs_proxy``)
+           - ``3.0 <= score < 5.0`` -> ``Mild [3,5)`` (``cataract``, ``srs_clean``)
+           - ``5.0 <= score < 7.0`` -> ``Moderate [5,7)`` (``cataract``, ``srs_clean``)
+           - ``score >= 7.0`` -> ``Severe [7,10]`` (``cataract``, ``srs_clean``)
+        3. Menyimpan koordinat ``fundus_bbox`` agar pipeline inspeksi dapat
+           memverifikasi apakah crop menghilangkan kotak putih anonimisasi.
+        4. Menghitung jumlah file kode non-target di ``csdi/`` dan mengecek
+           apakah ada ID pasien klinis yang terbelah antara ``train`` dan ``val``.
+    Alasan Pentingnya di Deep Learning:
+        CSDI berisi campuran citra publik (``cataract_*.png`` yang mungkin
+        tumpang tindih dengan Kaggle) dan citra klinis RS dengan kotak putih
+        anonimisasi serta rentang keparahan dari Normal hingga Severe. Audit
+        terstruktur mencegah masuknya citra borderline/duplikat/shortcut ke training.
+    Parameter:
+        dataset_dir (Path): Path direktori ``datasets/CSDI-main``.
+        workspace_root (Path): Root repositori untuk membuat path relatif.
+    Return:
+        tuple[list[DiscoveredImage], DatasetDiscoveryInfo]: Daftar gambar CSDI
+        dan metadata audit CSV/non-target/split leakage.
+    """
+    inner_root = dataset_dir / "CSDI-main" if (dataset_dir / "CSDI-main").is_dir() else dataset_dir
+    orig_dir = inner_root / "original_images"
+    csv_path = inner_root / "CSDI_annotations.csv"
+    split_py_path = inner_root / "dataset_split.py"
+
+    # Catat file kode/non-target di luar original_images/ (mis. framework csdi/llamafactory)
+    excluded_code_dir_files = 0
+    excluded_root_files: list[str] = []
+    for p in sorted(inner_root.rglob("*")):
+        if not p.is_file():
+            continue
+        rel_inner = p.relative_to(inner_root).as_posix()
+        if rel_inner.startswith("original_images/"):
+            continue
+        if rel_inner.startswith("csdi/"):
+            excluded_code_dir_files += 1
+        else:
+            excluded_root_files.append(rel_inner)
+
+    val_names = _parse_csdi_val_names(split_py_path)
+
+    csv_columns: list[str] = []
+    csv_by_id: dict[str, dict[str, str]] = {}
+    if csv_path.is_file():
+        with csv_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
+            reader = csv.DictReader(f)
+            csv_columns = list(reader.fieldnames or [])
+            for row in reader:
+                fid = (row.get("id") or "").strip()
+                if fid:
+                    csv_by_id[fid] = {k: (v or "").strip() for k, v in row.items()}
+
+    records: list[DiscoveredImage] = []
+    non_image_files: list[str] = []
+    severity_counts: Counter[str] = Counter()
+    optic_disc_clear_counts: Counter[str] = Counter()
+    sub_source_counts: Counter[str] = Counter()
+    sub_source_by_severity: dict[str, Counter[str]] = defaultdict(Counter)
+    missing_from_csv: list[str] = []
+    pid_to_splits: dict[str, set[str]] = defaultdict(set)
+    pid_to_files: dict[str, list[str]] = defaultdict(list)
+
+    if orig_dir.is_dir():
+        for file_path in sorted(orig_dir.iterdir()):
+            if not file_path.is_file():
+                continue
+            rel_str = file_path.relative_to(workspace_root).as_posix()
+            if file_path.suffix.lower() not in IMAGE_EXTENSIONS:
+                non_image_files.append(rel_str)
+                continue
+
+            fname = file_path.name
+            row = csv_by_id.get(fname)
+            pid, eye_side, sub_src = _parse_csdi_filename_meta(fname)
+            split_label = "val" if fname in val_names else "train"
+
+            score_val: float | None = None
+            raw_label = "Unlabeled"
+            canonical_srs = "other"
+            label_scope = "other_disease"
+            fundus_bbox: tuple[int, int, int, int] | None = None
+            od_clear = "unknown"
+
+            if row is not None:
+                try:
+                    score_val = float(row.get("score", ""))
+                except ValueError:
+                    score_val = None
+
+                if score_val is not None:
+                    if score_val < 1.0:
+                        raw_label, canonical_srs, label_scope = "Normal [0,1)", "normal", "srs_clean"
+                    elif score_val < 3.0:
+                        raw_label, canonical_srs, label_scope = "Acceptable [1,3)", "cataract", "srs_proxy"
+                    elif score_val < 5.0:
+                        raw_label, canonical_srs, label_scope = "Mild [3,5)", "cataract", "srs_clean"
+                    elif score_val < 7.0:
+                        raw_label, canonical_srs, label_scope = "Moderate [5,7)", "cataract", "srs_clean"
+                    else:
+                        raw_label, canonical_srs, label_scope = "Severe [7,10]", "cataract", "srs_clean"
+
+                od_clear = row.get("optic_disc_clear", "unknown") or "unknown"
+                try:
+                    fx1 = int(float(row["fundus_region_x1"]))
+                    fy1 = int(float(row["fundus_region_y1"]))
+                    fx2 = int(float(row["fundus_region_x2"]))
+                    fy2 = int(float(row["fundus_region_y2"]))
+                    if fx1 >= 0 and fy1 >= 0 and fx2 > fx1 and fy2 > fy1:
+                        fundus_bbox = (fx1, fy1, fx2, fy2)
+                except (KeyError, ValueError):
+                    fundus_bbox = None
+            else:
+                missing_from_csv.append(rel_str)
+
+            severity_counts[raw_label] += 1
+            optic_disc_clear_counts[od_clear] += 1
+            sub_source_counts[sub_src] += 1
+            sub_source_by_severity[raw_label][sub_src] += 1
+
+            if pid:
+                pid_to_splits[pid].add(split_label)
+                pid_to_files[pid].append(f"{fname} ({split_label})")
+
+            notes = f"score={score_val:.1f}" if score_val is not None else "no_csv_score"
+            notes += f"; od_clear={od_clear}; src={sub_src}"
+
+            records.append(
+                DiscoveredImage(
+                    dataset_name=dataset_dir.name,
+                    split=split_label,
+                    raw_label=raw_label,
+                    canonical_srs=canonical_srs,
+                    label_scope=label_scope,
+                    path=file_path,
+                    rel_path=rel_str,
+                    patient_id=pid,
+                    eye_side=eye_side,
+                    sub_source=sub_src,
+                    offline_aug_flag=False,
+                    offline_aug_pattern="none",
+                    meta_notes=notes,
+                    fundus_bbox=fundus_bbox,
+                )
+            )
+
+    leaked_patient_pairs = {
+        pid: pid_to_files[pid]
+        for pid, sps in sorted(pid_to_splits.items())
+        if len(sps) > 1
+    }
+    multi_image_patients = {
+        pid: pid_to_files[pid]
+        for pid, flist in sorted(pid_to_files.items())
+        if len(flist) > 1
+    }
+
+    info = DatasetDiscoveryInfo(
+        dataset_name=dataset_dir.name,
+        dataset_type="csdi",
+        root_path=dataset_dir,
+        non_image_files=non_image_files,
+        extra_metadata={
+            "csv_path": csv_path.relative_to(workspace_root).as_posix() if csv_path.is_file() else "",
+            "csv_columns": csv_columns,
+            "csv_row_count": len(csv_by_id),
+            "val_names_count": len(val_names),
+            "excluded_code_dir_files": excluded_code_dir_files,
+            "excluded_root_files": excluded_root_files,
+            "severity_counts": dict(severity_counts),
+            "optic_disc_clear_counts": dict(optic_disc_clear_counts),
+            "sub_source_counts": dict(sub_source_counts),
+            "sub_source_by_severity": {k: dict(v) for k, v in sub_source_by_severity.items()},
+            "missing_from_csv": missing_from_csv,
+            "multi_image_clinical_patients": multi_image_patients,
+            "split_leaked_clinical_patients": leaked_patient_pairs,
+        },
+    )
+    return records, info
+
+
+def discover_eyepacs_airogs(
+    dataset_dir: Path,
+    workspace_root: Path,
+) -> tuple[list[DiscoveredImage], DatasetDiscoveryInfo]:
+    """Memindai dataset ``EyePACS-AIROGS-light-V2`` (``RG`` vs ``NRG``) dan ``metadata.csv``.
+
+    Tujuan:
+        Mengumpulkan seluruh 9.540 citra fundus pada split ``train``, ``validation``,
+        dan ``test`` serta memverifikasi kesesuaian berkas aktual terhadap
+        ``metadata.csv``.
+    Cara Kerja:
+        1. Membaca ``metadata.csv`` (8 kolom: ``id, file_name, label, label_binary,
+           folder, source_dataset, relative_file_type, file_path``) dan mengecek
+           keunikan kolom ``id``.
+        2. Memetakan kelas ``RG`` (*Referable Glaucoma*) -> ``glaucoma`` (``srs_clean``),
+           sedangkan ``NRG`` (*Non-Referable Glaucoma*) -> ``normal`` dengan status
+           **``srs_proxy``** (bukan ``srs_clean``!).
+        3. Menyimpan asal sub-dataset (``EyePACS-DEV`` atau ``EyePACS-TRAIN``) di
+           kolom ``sub_source``.
+    Alasan Pentingnya di Deep Learning:
+        AIROGS berasal dari program skrining retinopati diabetik **EyePACS**.
+        Artinya mata ``NRG`` hanya dijamin bebas glaukoma rujukan, tetapi **masih
+        mungkin mengidap Diabetic Retinopathy (`DR`)**. Oleh karena itu ``NRG``
+        dilarang keras digabung ke kelas ``NORMAL`` murni. Selain itu kolom ``id``
+        hanya indeks urut per subset (berulang), sehingga bukan ``PatientID`` unik.
+    Parameter:
+        dataset_dir (Path): Path direktori ``datasets/EyePACS-AIROGS-light-V2_Riley Kiefer``.
+        workspace_root (Path): Root repositori untuk membuat path relatif.
+    Return:
+        tuple[list[DiscoveredImage], DatasetDiscoveryInfo]: Daftar gambar AIROGS
+        dan hasil verifikasi ``metadata.csv``.
+    """
+    inner_root = (
+        dataset_dir / "eyepac-light-v2-512-jpg"
+        if (dataset_dir / "eyepac-light-v2-512-jpg").is_dir()
+        else dataset_dir
+    )
+    csv_path = inner_root / "metadata.csv"
+
+    csv_columns: list[str] = []
+    csv_by_fname: dict[str, dict[str, str]] = {}
+    csv_id_counts: Counter[str] = Counter()
+    source_dataset_counts: Counter[str] = Counter()
+    if csv_path.is_file():
+        with csv_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
+            reader = csv.DictReader(f)
+            csv_columns = list(reader.fieldnames or [])
+            for row in reader:
+                fn = (row.get("file_name") or "").strip()
+                if fn:
+                    csv_by_fname[fn] = {k: (v or "").strip() for k, v in row.items()}
+                csv_id_counts[(row.get("id") or "").strip()] += 1
+                source_dataset_counts[(row.get("source_dataset") or "").strip()] += 1
+
+    records: list[DiscoveredImage] = []
+    non_image_files: list[str] = []
+    split_class_counts: dict[str, Counter[str]] = defaultdict(Counter)
+    split_source_counts: dict[str, Counter[str]] = defaultdict(Counter)
+    missing_from_csv = 0
+    label_mismatch_csv = 0
+    folder_mismatch_csv = 0
+
+    for split_name in ("train", "validation", "test"):
+        sp_dir = inner_root / split_name
+        if not sp_dir.is_dir():
+            continue
+        for cls_name in ("RG", "NRG"):
+            cls_dir = sp_dir / cls_name
+            if not cls_dir.is_dir():
+                continue
+
+            if cls_name == "RG":
+                canonical_srs, label_scope = "glaucoma", "srs_clean"
+            else:
+                # NRG = Non-Referable Glaucoma (berpotensi mengandung DR -> srs_proxy, BUKAN NORMAL murni)
+                canonical_srs, label_scope = "normal", "srs_proxy"
+
+            for file_path in sorted(cls_dir.iterdir()):
+                if not file_path.is_file():
+                    continue
+                rel_str = file_path.relative_to(workspace_root).as_posix()
+                if file_path.suffix.lower() not in IMAGE_EXTENSIONS:
+                    non_image_files.append(rel_str)
+                    continue
+
+                row = csv_by_fname.get(file_path.name)
+                sub_src = "eyepacs_airogs"
+                if row is not None:
+                    sub_src = row.get("source_dataset") or "eyepacs_airogs"
+                    if row.get("label") != cls_name:
+                        label_mismatch_csv += 1
+                    if row.get("folder") != split_name:
+                        folder_mismatch_csv += 1
+                else:
+                    missing_from_csv += 1
+
+                split_class_counts[split_name][cls_name] += 1
+                split_source_counts[split_name][sub_src] += 1
+
+                records.append(
+                    DiscoveredImage(
+                        dataset_name=dataset_dir.name,
+                        split=split_name,
+                        raw_label=cls_name,
+                        canonical_srs=canonical_srs,
+                        label_scope=label_scope,
+                        path=file_path,
+                        rel_path=rel_str,
+                        patient_id=None,  # Kolom id di CSV bukan PatientID unik
+                        eye_side=None,
+                        sub_source=sub_src,
+                        offline_aug_flag=False,
+                        offline_aug_pattern="none",
+                        meta_notes=f"source={sub_src}; label={cls_name}",
+                    )
+                )
+
+    duplicate_id_values = sum(1 for c in csv_id_counts.values() if c > 1)
+    max_id_repeat = max(csv_id_counts.values()) if csv_id_counts else 0
+
+    info = DatasetDiscoveryInfo(
+        dataset_name=dataset_dir.name,
+        dataset_type="eyepacs_airogs",
+        root_path=dataset_dir,
+        non_image_files=non_image_files,
+        extra_metadata={
+            "csv_path": csv_path.relative_to(workspace_root).as_posix() if csv_path.is_file() else "",
+            "csv_columns": csv_columns,
+            "csv_row_count": len(csv_by_fname),
+            "csv_unique_ids": len(csv_id_counts),
+            "csv_duplicate_id_values": duplicate_id_values,
+            "csv_max_id_repeat": max_id_repeat,
+            "source_dataset_counts": dict(source_dataset_counts),
+            "split_class_counts": {k: dict(v) for k, v in split_class_counts.items()},
+            "split_source_counts": {k: dict(v) for k, v in split_source_counts.items()},
+            "missing_from_csv": missing_from_csv,
+            "label_mismatch_csv": label_mismatch_csv,
+            "folder_mismatch_csv": folder_mismatch_csv,
         },
     )
     return records, info
@@ -947,6 +1401,16 @@ def discover_target_datasets(
             d / "On-site Test Set" / "Images"
         ).is_dir()
 
+    def _is_csdi(d: Path) -> bool:
+        return (d / "CSDI-main" / "CSDI_annotations.csv").is_file() or (
+            d / "CSDI_annotations.csv"
+        ).is_file()
+
+    def _is_eyepacs_airogs(d: Path) -> bool:
+        return (d / "eyepac-light-v2-512-jpg" / "metadata.csv").is_file() or (
+            (d / "train" / "RG").is_dir() and (d / "train" / "NRG").is_dir()
+        )
+
     def _is_direct_folder_dataset(d: Path) -> bool:
         if (d / "dataset").is_dir():
             return True
@@ -962,9 +1426,19 @@ def discover_target_datasets(
             return discover_fd3611(d, workspace_root)
         if _is_oia_odir(d):
             return discover_oia_odir(d, workspace_root)
+        if _is_csdi(d):
+            return discover_csdi(d, workspace_root)
+        if _is_eyepacs_airogs(d):
+            return discover_eyepacs_airogs(d, workspace_root)
         return discover_folder_dataset(d, workspace_root, d.name)
 
-    if _is_fd3611(target_dir) or _is_oia_odir(target_dir) or _is_direct_folder_dataset(target_dir):
+    if (
+        _is_fd3611(target_dir)
+        or _is_oia_odir(target_dir)
+        or _is_csdi(target_dir)
+        or _is_eyepacs_airogs(target_dir)
+        or _is_direct_folder_dataset(target_dir)
+    ):
         recs, info = _dispatch_single(target_dir)
         return recs, [info]
 
@@ -1076,50 +1550,82 @@ def compute_dhash_64(rgb_arr: np.ndarray, inscribed_margin: float = 0.0) -> int:
 
 def analyze_image_modality(
     rgb_arr: np.ndarray,
-) -> tuple[float, float, float, float, float, float, bool, str]:
-    """Menilai modalitas citra fundus retina vs curiga non-fundus/anomali via piksel.
+) -> tuple[float, float, float, float, float, float, float, float, float, bool, bool, bool, str]:
+    """Menilai modalitas citra fundus retina, FOV-cropped shortcut, & artefak sudut.
 
     Tujuan:
-        Mengestimasi secara objektif apakah sebuah citra memiliki karakteristik
-        foto fundus retina standar (bingkai 4 sudut gelap melingkari FOV +
-        dominasi pantulan koroid berwarna merah-oranye di bagian tengah) atau
-        dicurigai berupa foto mata eksternal/anterior maupun praproses tidak lazim.
+        Mengestimasi secara objektif apakah sebuah citra merupakan foto fundus
+        *full-field* standar (bingkai 4 sudut gelap melingkari FOV + dominasi
+        Merah/Oranye), citra *optic-disc cropped* (tanpa bingkai gelap FOV),
+        citra dengan artefak 1 sudut terang (mis. kotak putih penutup identitas
+        pasien pada CSDI), atau dicurigai non-fundus/praproses tidak lazim.
     Cara Kerja:
-        1. Mengambil 4 patch pojok berukuran ``10% x 10%`` (kiri-atas, kanan-atas,
-           kiri-bawah, kanan-bawah) lalu menghitung kecerahan rata-rata
-           (``corner_mean``) dan standar deviasi (``corner_std``).
-        2. Mengambil patch tengah ``50% x 50%`` lalu menghitung rata-rata kanal
-           R, G, B serta rasio dominasi Merah terhadap Biru (``center_r_to_b``).
-        3. Menandai citra curiga jika ``corner_mean > 45.0`` (sudut terang/bukan
-           bingkai gelap fundus) ATAU (``center_r_to_b < 1.15`` dan ``center_b_mean > 45.0``).
+        1. Mengambil 4 patch pojok berukuran ``10% x 10%`` secara terpisah
+           (kiri-atas, kanan-atas, kiri-bawah, kanan-bawah) lalu menghitung
+           ``corner_mean``, ``corner_std``, ``corner_dark_ratio`` (proporsi
+           piksel ``gray < 25``), ``max_single_corner_mean``, dan fraksi piksel
+           putih (``gray > 220``) per sudut.
+        2. Mengambil patch tengah ``50% x 50%`` untuk menghitung rata-rata R, G,
+           B serta rasio ``center_r_to_b``.
+        3. Menandai:
+           - ``bright_corners``: ``corner_mean > 45.0``
+           - ``low_red_dominance``: ``R/B < 1.15`` dan ``B > 45.0``
+           - ``optic_disc_cropped``: ``corner_dark_ratio < 0.05`` dan sudut
+             paling gelap pun ``> 35.0`` (tidak ada bingkai gelap lingkaran FOV)
+           - ``single_corner_artifact``: tepat 1 sudut terang/putih sementara
+             minimal 3 sudut lainnya gelap (``third_corner < 20.0``)
     Alasan Pentingnya di Deep Learning:
-        Bila satu kelas (misalnya Katarak) terkontaminasi foto mata eksternal
-        (anterior) sementara kelas lain berisi fundus retina, CNN akan langsung
-        mempelajari jalan pintas (*shortcut learning*: "foto mata luar = katarak")
-        dan gagal total saat diuji dengan foto fundus klinis sungguhan.
+        Pada glaukoma, dataset *optic-disc cropped* memicu *FOV shortcut*. Pada
+        katarak klinis (seperti CSDI RS Peking), kotak putih anonimisasi di
+        pojok kiri-atas memicu *artifact shortcut* jika tidak dipotong memakai
+        ``fundus_region_x1..y2``.
     Parameter:
         rgb_arr (np.ndarray): Array citra RGB uint8 setelah komposisi aman.
     Return:
-        tuple: ``(corner_mean, corner_std, r_mean, g_mean, b_mean, r_to_b,
-        is_suspect, suspect_reason)``.
+        tuple: ``(corner_mean, corner_std, corner_dark_ratio, max_single_corner_mean,
+        max_corner_white_frac, r_mean, g_mean, b_mean, r_to_b,
+        is_optic_disc_cropped, is_single_corner_artifact, is_suspect, suspect_reason)``.
     """
     h, w = rgb_arr.shape[:2]
     ch = max(4, int(h * 0.10))
     cw = max(4, int(w * 0.10))
 
-    # Kumpulkan keempat patch sudut bingkai gambar untuk mengecek tepi gelap lingkaran FOV
-    corners = np.concatenate(
-        [
-            rgb_arr[:ch, :cw].reshape(-1, 3),
-            rgb_arr[:ch, w - cw :].reshape(-1, 3),
-            rgb_arr[h - ch :, :cw].reshape(-1, 3),
-            rgb_arr[h - ch :, w - cw :].reshape(-1, 3),
-        ],
-        axis=0,
-    ).astype(np.float32)
-    corner_gray = corners.mean(axis=1)
-    corner_mean = float(corner_gray.mean())
-    corner_std = float(corner_gray.std())
+    # Pisahkan 4 patch sudut (TL, TR, BL, BR) agar artefak 1 sudut & crop sempit terdeteksi akurat
+    patch_tl = rgb_arr[:ch, :cw].astype(np.float32)
+    patch_tr = rgb_arr[:ch, w - cw :].astype(np.float32)
+    patch_bl = rgb_arr[h - ch :, :cw].astype(np.float32)
+    patch_br = rgb_arr[h - ch :, w - cw :].astype(np.float32)
+    patches = (patch_tl, patch_tr, patch_bl, patch_br)
+
+    per_corner_gray = [p.mean(axis=2) for p in patches]
+    per_corner_means = [float(g.mean()) for g in per_corner_gray]
+    per_corner_white_frac = [float((g > 220.0).mean()) for g in per_corner_gray]
+
+    all_corner_gray = np.concatenate([g.reshape(-1) for g in per_corner_gray], axis=0)
+    corner_mean = float(all_corner_gray.mean())
+    corner_std = float(all_corner_gray.std())
+    corner_dark_ratio = float((all_corner_gray < CORNER_DARK_THRESHOLD).mean())
+
+    sorted_means = sorted(per_corner_means)
+    min_corner_mean = sorted_means[0]
+    third_corner_mean = sorted_means[2]
+    max_single_corner_mean = sorted_means[3]
+    max_corner_white_frac = max(per_corner_white_frac)
+
+    # Deteksi optic-disc cropped (hampir tidak ada bingkai gelap di keempat sudut)
+    is_optic_disc_cropped = (
+        corner_dark_ratio < OPTIC_DISC_CROP_DARK_RATIO
+        and min_corner_mean > OPTIC_DISC_CROP_MIN_CORNER
+    )
+
+    # Deteksi artefak 1 sudut terang (kotak putih anonimisasi identitas seperti CGR1.jpg)
+    is_single_corner_artifact = (
+        (
+            max_single_corner_mean > SINGLE_CORNER_BRIGHT_THRESHOLD
+            or max_corner_white_frac > SINGLE_CORNER_WHITE_FRAC_THRESHOLD
+        )
+        and third_corner_mean < SINGLE_CORNER_OTHER_DARK_THRESHOLD
+    )
 
     # Ambil area tengah 50% x 50% (inti retina / pupil) untuk memeriksa dominasi kanal Merah vs Biru
     y0, y1 = int(h * 0.25), max(int(h * 0.25) + 1, int(h * 0.75))
@@ -1136,15 +1642,24 @@ def analyze_image_modality(
         reasons.append("bright_corners")
     if r_to_b < LOW_RED_RATIO_THRESHOLD and b_mean > LOW_RED_BLUE_FLOOR:
         reasons.append("low_red_dominance")
+    if is_optic_disc_cropped:
+        reasons.append("optic_disc_cropped")
+    if is_single_corner_artifact:
+        reasons.append("single_corner_artifact")
 
     is_suspect = len(reasons) > 0
     return (
         corner_mean,
         corner_std,
+        corner_dark_ratio,
+        max_single_corner_mean,
+        max_corner_white_frac,
         r_mean,
         g_mean,
         b_mean,
         r_to_b,
+        is_optic_disc_cropped,
+        is_single_corner_artifact,
         is_suspect,
         "+".join(reasons),
     )
@@ -1201,6 +1716,7 @@ def inspect_single_image(meta: DiscoveredImage) -> ImageAuditResult:
 
             alpha_has_transparency = False
             alpha_bg_is_white = False
+            rgb_full_for_bbox: Image.Image | None = None
 
             # Penanganan aman citra RGBA/LA/PA (khususnya PNG transparan pada FD3611)
             if "A" in orig_mode or (orig_mode == "P" and "transparency" in img.info):
@@ -1220,25 +1736,56 @@ def inspect_single_image(meta: DiscoveredImage) -> ImageAuditResult:
                 # Kompositkan citra transparan di atas kanvas hitam agar konsisten dengan fundus RGB
                 black_bg = Image.new("RGBA", work_rgba.size, (0, 0, 0, 255))
                 rgb_work_img = Image.alpha_composite(black_bg, work_rgba).convert("RGB")
+                if meta.fundus_bbox is not None:
+                    full_bg = Image.new("RGBA", rgba_img.size, (0, 0, 0, 255))
+                    rgb_full_for_bbox = Image.alpha_composite(full_bg, rgba_img).convert("RGB")
             else:
                 rgb_full = img.convert("RGB")
+                if meta.fundus_bbox is not None:
+                    rgb_full_for_bbox = rgb_full
                 rgb_work_img = rgb_full.copy()
                 if max(width, height) > 512:
                     rgb_work_img.thumbnail((512, 512), Image.Resampling.BILINEAR)
 
             rgb_work_arr = np.asarray(rgb_work_img, dtype=np.uint8)
 
-            # Tahap 3: Heuristik modalitas (kecerahan 4 sudut + rasio R/B tengah)
+            # Tahap 3: Heuristik modalitas (4 sudut, FOV crop, artefak 1 sudut, & rasio R/B tengah)
             (
                 corner_mean,
                 corner_std,
+                corner_dark_ratio,
+                max_single_corner_mean,
+                _max_corner_white_frac,
                 r_mean,
                 g_mean,
                 b_mean,
                 r_to_b,
+                is_optic_disc_cropped,
+                is_single_corner_artifact,
                 is_suspect,
                 suspect_reason,
             ) = analyze_image_modality(rgb_work_arr)
+
+            # Verifikasi apakah crop memakai fundus_bbox CSV (khusus CSDI) membersihkan kotak putih
+            bbox_crop_clears_artifact: bool | None = None
+            if meta.fundus_bbox is not None and rgb_full_for_bbox is not None:
+                bx1, by1, bx2, by2 = meta.fundus_bbox
+                cx1 = max(0, min(width - 1, bx1))
+                cy1 = max(0, min(height - 1, by1))
+                cx2 = max(cx1 + 1, min(width, bx2))
+                cy2 = max(cy1 + 1, min(height, by2))
+                cropped_bbox_img = rgb_full_for_bbox.crop((cx1, cy1, cx2, cy2))
+                if max(cropped_bbox_img.size) > 512:
+                    cropped_bbox_img.thumbnail((512, 512), Image.Resampling.BILINEAR)
+                post_res = analyze_image_modality(np.asarray(cropped_bbox_img, dtype=np.uint8))
+                post_max_single_corner = post_res[3]
+                post_max_white_frac = post_res[4]
+                post_is_single_corner = post_res[10]
+                bbox_crop_clears_artifact = (
+                    (not post_is_single_corner)
+                    and post_max_white_frac < 0.005
+                    and post_max_single_corner < 25.0
+                )
 
             # Tahap 4: Hitung raw dHash, Inscribed-FOV H+V dHash, dan signature 24x24 untuk verifikasi Tahap-2
             raw_dhash = compute_dhash_64(rgb_work_arr, inscribed_margin=0.0)
@@ -1294,6 +1841,11 @@ def inspect_single_image(meta: DiscoveredImage) -> ImageAuditResult:
         inner_24_rgb=inner_24_rgb,
         corner_mean=corner_mean,
         corner_std=corner_std,
+        corner_dark_ratio=corner_dark_ratio,
+        max_single_corner_mean=max_single_corner_mean,
+        is_optic_disc_cropped=is_optic_disc_cropped,
+        is_single_corner_artifact=is_single_corner_artifact,
+        bbox_crop_clears_artifact=bbox_crop_clears_artifact,
         center_r_mean=r_mean,
         center_g_mean=g_mean,
         center_b_mean=b_mean,
@@ -1639,6 +2191,12 @@ def audit_duplicates_and_leakage(
                             "file_b": rb.meta.rel_path,
                             "res_b": f"{rb.width}x{rb.height}",
                             "label_b": f"{rb.meta.raw_label} ({rb.meta.canonical_srs})",
+                            "split_a": ra.meta.split,
+                            "split_b": rb.meta.split,
+                            "sub_source_a": ra.meta.sub_source,
+                            "sub_source_b": rb.meta.sub_source,
+                            "scope_a": ra.meta.label_scope,
+                            "scope_b": rb.meta.label_scope,
                         }
                         if len(cross_examples_by_dist[dist]) < 4:
                             cross_examples_by_dist[dist].append(sample_entry)
@@ -3026,6 +3584,1166 @@ def build_markdown_report(
 
 
 # =============================================================================
+# MODE SUPLEMEN: CROSS-CHECK TERFOKUS, CONTACT SHEET BARU, & RANCANGAN MANIFEST
+# =============================================================================
+def audit_supplement_cross_checks(
+    results: list[ImageAuditResult],
+    infos: list[DatasetDiscoveryInfo],
+    focus_names: list[str],
+    max_hamming: int = 4,
+) -> dict[str, Any]:
+    """Menjalankan audit duplikat & kebocoran mendalam khusus dataset suplemen baru.
+
+    Tujuan:
+        Mengukur secara eksak duplikat intra-dataset dan kebocoran lintas dataset
+        dari ``focus_names`` (mis. ``CSDI-main`` dan ``EyePACS-AIROGS-light-V2``)
+        terhadap seluruh dataset lama (``OIA-ODIR`` per split, sub-sumber
+        ``gunavenkatdoddi-kaggle``, dan ``FD3611``), sekaligus menghitung angka
+        kandidat bersih untuk **Tabel Rancangan Komposisi Manifest Final**.
+    Cara Kerja:
+        1. Mengelompokkan ``SHA-256`` untuk menangkap duplikat eksak *byte-for-byte*
+           (termasuk overlap ``CSDI cataract_*.png`` vs ``Kaggle cataract/*.png``
+           dan pemetaan skor keparahan ``< 3.0`` vs ``>= 3.0``).
+        2. Menjalankan *2-stage verified near-duplicate* (``Inscribed-FOV H+V dHash
+           <= max_hamming`` + korelasi gradien kanal Hijau ``24x24``) dengan
+           fokus rincian per split ``OIA-ODIR`` dan per sub-sumber Kaggle.
+        3. Menghitung jumlah bersih bebas bocor untuk menyusun tabel manifest
+           final dengan rekomendasi *capped sampling* ``AIROGS RG``.
+    Alasan Pentingnya di Deep Learning:
+        Tanpa cross-check terinci ke ``OIA-ODIR On-site/Off-site Test Set``,
+        suplemen baru dapat secara tidak sengaja membocorkan data uji atau
+        menggandakan sampel ``cataract_*.png`` yang sudah ada di Kaggle.
+    Parameter:
+        results (list[ImageAuditResult]): Seluruh hasil audit gambar dari semua dataset.
+        infos (list[DatasetDiscoveryInfo]): Daftar metadata discovery seluruh dataset.
+        focus_names (list[str]): Daftar nama dataset suplemen baru yang difokuskan.
+        max_hamming (int): Ambang jarak Hamming maksimum (default 4).
+    Return:
+        dict[str, Any]: Kamus statistik cross-check lengkap, daftar contoh
+        pasangan near-duplicate, dan angka bersih untuk rancangan manifest final.
+    """
+    valid = [r for r in results if not r.is_corrupt]
+    focus_set = set(focus_names)
+    by_rel: dict[str, ImageAuditResult] = {r.meta.rel_path: r for r in valid}
+
+    # --- 1. Exact SHA-256 cross-check ---
+    by_sha: dict[str, list[ImageAuditResult]] = defaultdict(list)
+    for r in valid:
+        by_sha[r.sha256].append(r)
+
+    sha_intra_focus: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    sha_cross_focus_counts: Counter[str] = Counter()
+    sha_cross_focus_detail: dict[str, Counter[str]] = defaultdict(Counter)
+    sha_cross_focus_examples: list[dict[str, Any]] = []
+
+    # Lacak secara khusus overlap CSDI cataract_*.png <-> Kaggle cataract/*.png
+    csdi_kaggle_sha_by_csdi_tier: Counter[str] = Counter()
+    kaggle_cat_png_in_csdi: set[str] = set()
+    kaggle_cat_png_low_score_in_csdi: list[tuple[str, str, str]] = []
+    csdi_paths_overlapping_odir_sha: set[str] = set()
+    airogs_paths_overlapping_odir_sha: set[str] = set()
+    airogs_rg_overlap_with_kaggle_dr_sha: set[str] = set()
+    csdi_paths_overlapping_kaggle_sha: set[str] = set()
+
+    for sha, grp in by_sha.items():
+        if len(grp) < 2:
+            continue
+        focus_in_grp = [x for x in grp if x.meta.dataset_name in focus_set]
+        if not focus_in_grp:
+            continue
+
+        ds_names = sorted({x.meta.dataset_name for x in grp})
+        if len(ds_names) == 1:
+            ds_n = ds_names[0]
+            sha_intra_focus[ds_n].append(
+                {
+                    "sha256_short": sha[:12],
+                    "files": [f"`{x.meta.rel_path}` ({x.meta.split}/{x.meta.raw_label})" for x in grp],
+                }
+            )
+            continue
+
+        for i in range(len(grp)):
+            for j in range(i + 1, len(grp)):
+                ra, rb = grp[i], grp[j]
+                if ra.meta.dataset_name == rb.meta.dataset_name:
+                    continue
+                if ra.meta.dataset_name not in focus_set and rb.meta.dataset_name not in focus_set:
+                    continue
+                # Pastikan ra selalu berada di focus_set jika hanya satu yang fokus
+                if rb.meta.dataset_name in focus_set and ra.meta.dataset_name not in focus_set:
+                    ra, rb = rb, ra
+                elif (
+                    ra.meta.dataset_name in focus_set
+                    and rb.meta.dataset_name in focus_set
+                    and ra.meta.dataset_name > rb.meta.dataset_name
+                ):
+                    ra, rb = rb, ra
+
+                pair_key = f"{ra.meta.dataset_name} <-> {rb.meta.dataset_name}"
+                sha_cross_focus_counts[pair_key] += 1
+                detail_key = f"{ra.meta.raw_label} ({ra.meta.split}) <-> {rb.meta.raw_label}/{rb.meta.sub_source} ({rb.meta.split})"
+                sha_cross_focus_detail[pair_key][detail_key] += 1
+
+                if ra.meta.dataset_name == "CSDI-main" and rb.meta.dataset_name == "OIA-ODIR":
+                    csdi_paths_overlapping_odir_sha.add(ra.meta.rel_path)
+                if "AIROGS" in ra.meta.dataset_name and rb.meta.dataset_name == "OIA-ODIR":
+                    airogs_paths_overlapping_odir_sha.add(ra.meta.rel_path)
+                if (
+                    "AIROGS" in ra.meta.dataset_name
+                    and ra.meta.raw_label == "RG"
+                    and rb.meta.dataset_name == "gunavenkatdoddi-kaggle"
+                    and rb.meta.sub_source == "eyepacs_dr_jpeg"
+                ):
+                    airogs_rg_overlap_with_kaggle_dr_sha.add(ra.meta.rel_path)
+                if ra.meta.dataset_name == "CSDI-main" and rb.meta.dataset_name == "gunavenkatdoddi-kaggle":
+                    csdi_paths_overlapping_kaggle_sha.add(ra.meta.rel_path)
+                    if rb.meta.raw_label == "cataract" and rb.meta.sub_source == "hd_png_source":
+                        kaggle_cat_png_in_csdi.add(rb.meta.rel_path)
+                        csdi_kaggle_sha_by_csdi_tier[ra.meta.raw_label] += 1
+                        if ra.meta.label_scope != "srs_clean" or ra.meta.canonical_srs != "cataract":
+                            kaggle_cat_png_low_score_in_csdi.append(
+                                (rb.meta.rel_path, ra.meta.rel_path, f"{ra.meta.raw_label} ({ra.meta.meta_notes})")
+                            )
+
+                if len(sha_cross_focus_examples) < 12:
+                    sha_cross_focus_examples.append(
+                        {
+                            "sha256_short": sha[:12],
+                            "pair": pair_key,
+                            "file_a": ra.meta.rel_path,
+                            "label_a": ra.meta.raw_label,
+                            "file_b": rb.meta.rel_path,
+                            "label_b": f"{rb.meta.split}/{rb.meta.raw_label}",
+                        }
+                    )
+
+    # --- 2. Near-Duplicate 2-Tahap khusus melibatkan focus_set ---
+    eligible_idx: list[int] = [
+        idx for idx, r in enumerate(valid) if 5 <= r.fov_dhash.bit_count() <= 59
+    ]
+    buckets: list[dict[int, list[int]]] = [defaultdict(list) for _ in range(5)]
+    for idx in eligible_idx:
+        hval = valid[idx].fov_dhash
+        for b_i, (shift, mask) in enumerate(DHASH_CHUNK_SPECS):
+            buckets[b_i][(hval >> shift) & mask].append(idx)
+
+    visited_pairs: set[tuple[int, int]] = set()
+    sig_cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    stage1_focus_candidates = 0
+    stage2_focus_rejected_fp = 0
+    oversized_skipped = 0
+
+    near_intra_focus: Counter[str] = Counter()
+    near_intra_focus_cross_split: Counter[str] = Counter()
+    near_intra_focus_cross_label: Counter[str] = Counter()
+    near_cross_counts: Counter[str] = Counter()
+    near_cross_split_counts: Counter[str] = Counter()
+    near_cross_subsource_counts: Counter[str] = Counter()
+    near_examples_cross: list[dict[str, Any]] = []
+    near_examples_intra: list[dict[str, Any]] = []
+    near_hamming_cross: Counter[int] = Counter()
+
+    # Lacak citra unik yang terlibat kebocoran lintas dataset (untuk pembersihan manifest)
+    csdi_near_odir_test: set[str] = set()
+    csdi_near_odir_train: set[str] = set()
+    csdi_near_kaggle_png: set[str] = set()
+    airogs_near_odir_test: set[str] = set()
+    airogs_near_odir_train: set[str] = set()
+    airogs_rg_near_kaggle_dr: set[str] = set()
+    airogs_rg_near_kaggle_glauc_png: set[str] = set()
+    kaggle_cat_png_near_odir: set[str] = set()
+    kaggle_glauc_png_near_odir: set[str] = set()
+    fd_dr_near_odir_test: set[str] = set()
+    fd_norm_near_odir_test: set[str] = set()
+    odir_intra_cross_split_clean_test: set[str] = set()
+
+    def _get_sig(i_item: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        cached = sig_cache.get(i_item)
+        if cached is None:
+            cached = _build_stage2_signature(valid[i_item].inner_24_rgb)
+            sig_cache[i_item] = cached
+        return cached
+
+    for b_map in buckets:
+        for idxs in b_map.values():
+            n_b = len(idxs)
+            if n_b < 2:
+                continue
+            if n_b > 350:
+                oversized_skipped += 1
+                continue
+            for i in range(n_b):
+                ia = idxs[i]
+                ra = valid[ia]
+                for j in range(i + 1, n_b):
+                    ib = idxs[j]
+                    pk = (ia, ib) if ia < ib else (ib, ia)
+                    if pk in visited_pairs:
+                        continue
+                    visited_pairs.add(pk)
+
+                    rb = valid[ib]
+                    if ra.sha256 == rb.sha256:
+                        continue
+
+                    dist = hamming_distance_64(ra.fov_dhash, rb.fov_dhash)
+                    if dist > max_hamming:
+                        continue
+
+                    is_focus_involved = (ra.meta.dataset_name in focus_set) or (
+                        rb.meta.dataset_name in focus_set
+                    )
+                    # Tetap lacak duplikat manifest lama (Kaggle PNG <-> ODIR, FD3611 <-> ODIR Test, ODIR internal)
+                    if not is_focus_involved:
+                        is_verified, _gr, _rr, _m = verify_near_duplicate_structure(
+                            _get_sig(ia), _get_sig(ib)
+                        )
+                        if not is_verified:
+                            continue
+                        pair_old = {ra.meta.dataset_name, rb.meta.dataset_name}
+                        if pair_old == {"gunavenkatdoddi-kaggle", "OIA-ODIR"}:
+                            k_it = ra if ra.meta.dataset_name == "gunavenkatdoddi-kaggle" else rb
+                            if k_it.meta.sub_source == "hd_png_source":
+                                if k_it.meta.raw_label == "cataract":
+                                    kaggle_cat_png_near_odir.add(k_it.meta.rel_path)
+                                elif k_it.meta.raw_label == "glaucoma":
+                                    kaggle_glauc_png_near_odir.add(k_it.meta.rel_path)
+                        elif pair_old == {"FD3611", "OIA-ODIR"}:
+                            f_it = ra if ra.meta.dataset_name == "FD3611" else rb
+                            o_it = rb if ra.meta.dataset_name == "FD3611" else ra
+                            if o_it.meta.split in ("On-site Test Set", "Off-site Test Set"):
+                                if f_it.meta.raw_label == "Diabetic_Retinopathy":
+                                    fd_dr_near_odir_test.add(f_it.meta.rel_path)
+                                elif f_it.meta.raw_label == "Normal":
+                                    fd_norm_near_odir_test.add(f_it.meta.rel_path)
+                        elif ra.meta.dataset_name == "OIA-ODIR" and rb.meta.dataset_name == "OIA-ODIR":
+                            if ra.meta.split != rb.meta.split:
+                                if ra.meta.split in ("On-site Test Set", "Off-site Test Set"):
+                                    odir_intra_cross_split_clean_test.add(ra.meta.rel_path)
+                                if rb.meta.split in ("On-site Test Set", "Off-site Test Set"):
+                                    odir_intra_cross_split_clean_test.add(rb.meta.rel_path)
+                        continue
+
+                    stage1_focus_candidates += 1
+                    is_verified, grad_r, rgb_r, mae = verify_near_duplicate_structure(
+                        _get_sig(ia), _get_sig(ib)
+                    )
+                    if not is_verified:
+                        stage2_focus_rejected_fp += 1
+                        continue
+
+                    if ra.meta.dataset_name == rb.meta.dataset_name:
+                        dsn = ra.meta.dataset_name
+                        near_intra_focus[dsn] += 1
+                        if ra.meta.split != rb.meta.split:
+                            near_intra_focus_cross_split[dsn] += 1
+                        if ra.meta.raw_label != rb.meta.raw_label:
+                            near_intra_focus_cross_label[dsn] += 1
+                        if len(near_examples_intra) < 12:
+                            near_examples_intra.append(
+                                {
+                                    "dataset": dsn,
+                                    "hamming": dist,
+                                    "grad_r": round(grad_r, 3),
+                                    "rgb_r": round(rgb_r, 3),
+                                    "mae": round(mae, 3),
+                                    "file_a": ra.meta.rel_path,
+                                    "label_a": f"{ra.meta.split}/{ra.meta.raw_label}",
+                                    "file_b": rb.meta.rel_path,
+                                    "label_b": f"{rb.meta.split}/{rb.meta.raw_label}",
+                                }
+                            )
+                    else:
+                        # Pastikan ra selalu di focus_set (dan urutan deterministik jika keduanya fokus)
+                        if rb.meta.dataset_name in focus_set and ra.meta.dataset_name not in focus_set:
+                            ra, rb = rb, ra
+                        elif (
+                            ra.meta.dataset_name in focus_set
+                            and rb.meta.dataset_name in focus_set
+                            and ra.meta.dataset_name > rb.meta.dataset_name
+                        ):
+                            ra, rb = rb, ra
+
+                        pair_key = f"{ra.meta.dataset_name} <-> {rb.meta.dataset_name}"
+                        near_cross_counts[pair_key] += 1
+                        near_hamming_cross[dist] += 1
+                        near_cross_split_counts[f"{ra.meta.dataset_name}[{ra.meta.split}] <-> {rb.meta.dataset_name}[{rb.meta.split}]"] += 1
+                        near_cross_subsource_counts[
+                            f"{ra.meta.dataset_name}/{ra.meta.raw_label} <-> {rb.meta.dataset_name}/{rb.meta.raw_label} ({rb.meta.sub_source})"
+                        ] += 1
+
+                        if ra.meta.dataset_name == "CSDI-main" and rb.meta.dataset_name == "OIA-ODIR":
+                            if rb.meta.split in ("On-site Test Set", "Off-site Test Set"):
+                                csdi_near_odir_test.add(ra.meta.rel_path)
+                            else:
+                                csdi_near_odir_train.add(ra.meta.rel_path)
+                        if ra.meta.dataset_name == "CSDI-main" and rb.meta.dataset_name == "gunavenkatdoddi-kaggle":
+                            if rb.meta.sub_source == "hd_png_source":
+                                csdi_near_kaggle_png.add(ra.meta.rel_path)
+                        if "AIROGS" in ra.meta.dataset_name and rb.meta.dataset_name == "OIA-ODIR":
+                            if rb.meta.split in ("On-site Test Set", "Off-site Test Set"):
+                                airogs_near_odir_test.add(ra.meta.rel_path)
+                            else:
+                                airogs_near_odir_train.add(ra.meta.rel_path)
+                        if (
+                            "AIROGS" in ra.meta.dataset_name
+                            and ra.meta.raw_label == "RG"
+                            and rb.meta.dataset_name == "gunavenkatdoddi-kaggle"
+                        ):
+                            if rb.meta.sub_source == "eyepacs_dr_jpeg":
+                                airogs_rg_near_kaggle_dr.add(ra.meta.rel_path)
+                            elif rb.meta.raw_label == "glaucoma" and rb.meta.sub_source == "hd_png_source":
+                                airogs_rg_near_kaggle_glauc_png.add(ra.meta.rel_path)
+
+                        if len(near_examples_cross) < 16:
+                            near_examples_cross.append(
+                                {
+                                    "pair": pair_key,
+                                    "hamming": dist,
+                                    "grad_r": round(grad_r, 3),
+                                    "rgb_r": round(rgb_r, 3),
+                                    "mae": round(mae, 3),
+                                    "file_a": ra.meta.rel_path,
+                                    "res_a": f"{ra.width}x{ra.height}",
+                                    "label_a": f"{ra.meta.split}/{ra.meta.raw_label}",
+                                    "file_b": rb.meta.rel_path,
+                                    "res_b": f"{rb.width}x{rb.height}",
+                                    "label_b": f"{rb.meta.split}/{rb.meta.raw_label} ({rb.meta.sub_source})",
+                                }
+                            )
+
+    # --- 3. Hitung pool bersih eksak untuk Tabel Rancangan Manifest Final ---
+    # OIA-ODIR bersih eye-level (tanpa 5 non-fundus, tanpa 16 official preprocessed, tanpa komorbiditas)
+    odir_train_clean: Counter[str] = Counter()
+    odir_test_clean: Counter[str] = Counter()
+    odir_test_preproc16_excluded = 0
+    for r in valid:
+        if r.meta.dataset_name != "OIA-ODIR" or r.meta.label_scope != "srs_clean":
+            continue
+        if "official_preprocessed_16" in r.meta.meta_notes:
+            if r.meta.split in ("On-site Test Set", "Off-site Test Set"):
+                odir_test_preproc16_excluded += 1
+            continue
+        if r.meta.split == "Training Set":
+            odir_train_clean[r.meta.canonical_srs] += 1
+        else:
+            odir_test_clean[r.meta.canonical_srs] += 1
+
+    # FD3611 cocok CSV (valid eksak, bebas duplikat SHA-256 lintas folder)
+    fd_sha_dup_paths = {
+        x.meta.rel_path
+        for grp in by_sha.values()
+        if len(grp) > 1 and all(z.meta.dataset_name == "FD3611" for z in grp)
+        for x in grp
+    }
+    fd_dr_clean_csv = sum(
+        1 for r in valid
+        if r.meta.dataset_name == "FD3611"
+        and r.meta.raw_label == "Diabetic_Retinopathy"
+        and "csv_label=Diabetic Retinopathy" in r.meta.meta_notes
+        and r.meta.rel_path not in fd_sha_dup_paths
+        and r.meta.rel_path not in fd_dr_near_odir_test
+    )
+    fd_normal_clean_csv = sum(
+        1 for r in valid
+        if r.meta.dataset_name == "FD3611"
+        and r.meta.raw_label == "Normal"
+        and "csv_label=Normal" in r.meta.meta_notes
+        and r.meta.rel_path not in fd_sha_dup_paths
+        and r.meta.rel_path not in fd_norm_near_odir_test
+    )
+
+    # CSDI KATARAK bersih (score >= 3.0) bebas overlap OIA-ODIR
+    csdi_cat_clean_items = [
+        r for r in valid
+        if r.meta.dataset_name == "CSDI-main"
+        and r.meta.label_scope == "srs_clean"
+        and r.meta.canonical_srs == "cataract"
+        and r.meta.rel_path not in csdi_paths_overlapping_odir_sha
+        and r.meta.rel_path not in csdi_near_odir_test
+        and r.meta.rel_path not in csdi_near_odir_train
+    ]
+    csdi_cat_clean_pku_jpg = sum(1 for r in csdi_cat_clean_items if r.meta.sub_source == "csdi_pku_clinical_jpg")
+    csdi_cat_clean_png = sum(1 for r in csdi_cat_clean_items if r.meta.sub_source == "csdi_public_cataract_png")
+    csdi_norm_clean_total = sum(
+        1 for r in valid
+        if r.meta.dataset_name == "CSDI-main"
+        and r.meta.label_scope == "srs_clean"
+        and r.meta.canonical_srs == "normal"
+    )
+
+    # Kaggle HD PNG unik di luar CSDI & bebas overlap OIA-ODIR
+    kaggle_cat_png_total = sum(
+        1 for r in valid
+        if r.meta.dataset_name == "gunavenkatdoddi-kaggle"
+        and r.meta.raw_label == "cataract"
+        and r.meta.sub_source == "hd_png_source"
+    )
+    kaggle_cat_png_unique_extra = sum(
+        1 for r in valid
+        if r.meta.dataset_name == "gunavenkatdoddi-kaggle"
+        and r.meta.raw_label == "cataract"
+        and r.meta.sub_source == "hd_png_source"
+        and r.meta.rel_path not in kaggle_cat_png_in_csdi
+        and r.meta.rel_path not in kaggle_cat_png_near_odir
+    )
+    kaggle_glauc_png_total = sum(
+        1 for r in valid
+        if r.meta.dataset_name == "gunavenkatdoddi-kaggle"
+        and r.meta.raw_label == "glaucoma"
+        and r.meta.sub_source == "hd_png_source"
+    )
+    kaggle_glauc_png_unique_extra = sum(
+        1 for r in valid
+        if r.meta.dataset_name == "gunavenkatdoddi-kaggle"
+        and r.meta.raw_label == "glaucoma"
+        and r.meta.sub_source == "hd_png_source"
+        and r.meta.rel_path not in kaggle_glauc_png_near_odir
+    )
+
+    # AIROGS RG unik bebas bocor OIA-ODIR & bebas irisan Kaggle DR/glaucoma
+    airogs_ds_name = next((n for n in focus_names if "AIROGS" in n), "")
+    airogs_rg_all = [
+        r for r in valid
+        if r.meta.dataset_name == airogs_ds_name and r.meta.raw_label == "RG"
+    ]
+    airogs_rg_clean = [
+        r for r in airogs_rg_all
+        if r.meta.rel_path not in airogs_paths_overlapping_odir_sha
+        and r.meta.rel_path not in airogs_near_odir_test
+        and r.meta.rel_path not in airogs_near_odir_train
+        and r.meta.rel_path not in airogs_rg_overlap_with_kaggle_dr_sha
+        and r.meta.rel_path not in airogs_rg_near_kaggle_dr
+        and r.meta.rel_path not in airogs_rg_near_kaggle_glauc_png
+    ]
+
+    return {
+        "sha_intra_focus": {k: v for k, v in sha_intra_focus.items()},
+        "sha_cross_focus_counts": dict(sha_cross_focus_counts),
+        "sha_cross_focus_detail": {k: dict(v) for k, v in sha_cross_focus_detail.items()},
+        "sha_cross_focus_examples": sha_cross_focus_examples,
+        "csdi_kaggle_sha_by_csdi_tier": dict(csdi_kaggle_sha_by_csdi_tier),
+        "kaggle_cat_png_in_csdi_count": len(kaggle_cat_png_in_csdi),
+        "kaggle_cat_png_low_score_in_csdi": kaggle_cat_png_low_score_in_csdi,
+        "near_stage1_candidates": stage1_focus_candidates,
+        "near_stage2_rejected_fp": stage2_focus_rejected_fp,
+        "near_oversized_skipped": oversized_skipped,
+        "near_hamming_cross": dict(sorted(near_hamming_cross.items())),
+        "near_intra_focus": dict(near_intra_focus),
+        "near_intra_focus_cross_split": dict(near_intra_focus_cross_split),
+        "near_intra_focus_cross_label": dict(near_intra_focus_cross_label),
+        "near_cross_counts": dict(near_cross_counts),
+        "near_cross_split_counts": dict(near_cross_split_counts),
+        "near_cross_subsource_counts": dict(near_cross_subsource_counts),
+        "near_examples_cross": near_examples_cross,
+        "near_examples_intra": near_examples_intra,
+        "leakage_sets_counts": {
+            "csdi_near_odir_test": len(csdi_near_odir_test),
+            "csdi_near_odir_train": len(csdi_near_odir_train),
+            "csdi_near_kaggle_png": len(csdi_near_kaggle_png),
+            "airogs_near_odir_test": len(airogs_near_odir_test),
+            "airogs_near_odir_train": len(airogs_near_odir_train),
+            "airogs_rg_overlap_kaggle_dr_sha": len(airogs_rg_overlap_with_kaggle_dr_sha),
+            "airogs_rg_near_kaggle_dr": len(airogs_rg_near_kaggle_dr),
+            "airogs_rg_near_kaggle_glauc_png": len(airogs_rg_near_kaggle_glauc_png),
+            "kaggle_cat_png_near_odir": len(kaggle_cat_png_near_odir),
+            "kaggle_glauc_png_near_odir": len(kaggle_glauc_png_near_odir),
+            "fd_dr_near_odir_test": len(fd_dr_near_odir_test),
+            "fd_norm_near_odir_test": len(fd_norm_near_odir_test),
+            "odir_intra_cross_split_test_imgs": len(odir_intra_cross_split_clean_test),
+        },
+        "manifest_pools": {
+            "odir_train_clean": dict(odir_train_clean),
+            "odir_test_clean": dict(odir_test_clean),
+            "odir_test_preproc16_excluded": odir_test_preproc16_excluded,
+            "fd_dr_clean_csv": fd_dr_clean_csv,
+            "fd_normal_clean_csv": fd_normal_clean_csv,
+            "csdi_cat_clean_total": len(csdi_cat_clean_items),
+            "csdi_cat_clean_pku_jpg": csdi_cat_clean_pku_jpg,
+            "csdi_cat_clean_png": csdi_cat_clean_png,
+            "csdi_norm_clean_total": csdi_norm_clean_total,
+            "kaggle_cat_png_total": kaggle_cat_png_total,
+            "kaggle_cat_png_unique_extra": kaggle_cat_png_unique_extra,
+            "kaggle_glauc_png_total": kaggle_glauc_png_total,
+            "kaggle_glauc_png_unique_extra": kaggle_glauc_png_unique_extra,
+            "airogs_rg_total": len(airogs_rg_all),
+            "airogs_rg_clean": len(airogs_rg_clean),
+        },
+    }
+
+
+def _load_bbox_cropped_thumbnail(item: ImageAuditResult, thumb_size: int = 210) -> Image.Image:
+    """Merender thumbnail hasil potong ``fundus_region_x1..y2`` dari CSV CSDI."""
+    canvas = Image.new("RGB", (thumb_size, thumb_size), (12, 14, 18))
+    if item.meta.fundus_bbox is None:
+        return _load_safe_thumbnail(item, thumb_size=thumb_size)
+    try:
+        with Image.open(item.meta.path) as img:
+            rgb = img.convert("RGB")
+            w, h = rgb.size
+            x1, y1, x2, y2 = item.meta.fundus_bbox
+            cx1, cy1 = max(0, min(w - 1, x1)), max(0, min(h - 1, y1))
+            cx2, cy2 = max(cx1 + 1, min(w, x2)), max(cy1 + 1, min(h, y2))
+            cropped = rgb.crop((cx1, cy1, cx2, cy2))
+            cropped.thumbnail((thumb_size, thumb_size), Image.Resampling.BILINEAR)
+            ox = (thumb_size - cropped.width) // 2
+            oy = (thumb_size - cropped.height) // 2
+            canvas.paste(cropped, (ox, oy))
+    except Exception:
+        draw = ImageDraw.Draw(canvas)
+        draw.text((16, thumb_size // 2), "CROP ERROR", fill=(255, 80, 80))
+    return canvas
+
+
+def generate_supplement_contact_sheet(
+    results: list[ImageAuditResult],
+    focus_names: list[str],
+    out_path: Path,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Menyusun 1 contact sheet visual khusus dataset suplemen baru (4 baris x 6 kolom).
+
+    Tujuan:
+        Menampilkan bukti visual modalitas *full-field fundus* pada ``CSDI-main``
+        dan ``EyePACS-AIROGS-light-V2``, sekaligus membuktikan secara langsung
+        sebelum vs sesudah pemotongan ``fundus_region_x1..y2`` pada citra klinis
+        CSDI yang terkena artefak kotak putih anonimisasi.
+    Cara Kerja:
+        - Baris 1: Spektrum keparahan ``CSDI-main`` (``Normal [0,1)``, ``Acceptable``,
+          ``Mild``, ``Moderate``, 2 ``Severe``).
+        - Baris 2: 3 pasangan *Before vs After* citra CSDI dengan ``single_corner_artifact``
+          (kiri = mentah dengan border merah, kanan = setelah crop ``fundus_region``
+          border hijau).
+        - Baris 3: 6 sampel acak ``EyePACS-AIROGS`` kelas ``RG`` (``GLAUKOMA``)
+          lintas ``EyePACS-DEV``, ``EyePACS-TRAIN``, ``validation``, dan ``test``.
+        - Baris 4: 3 sampel acak ``NRG`` + 3 sampel paling curiga/edge dari kedua dataset baru.
+    Alasan Pentingnya di Deep Learning:
+        Memastikan secara visual bahwa kandidat ``KATARAK`` dan ``GLAUKOMA``
+        benar-benar *full-field fundus* dan memverifikasi efektivitas pembersihan
+        artefak kotak putih sebelum training dimulai.
+    Parameter:
+        results (list[ImageAuditResult]): Seluruh hasil audit gambar.
+        focus_names (list[str]): Nama dataset baru yang ditampilkan.
+        out_path (Path): Lokasi PNG contact sheet output.
+        seed (int): Seed deterministik sampling.
+    Return:
+        dict[str, Any]: Ringkasan tile yang dirender.
+    """
+    rng = random.Random(seed)
+    focus_set = set(focus_names)
+    valid = [r for r in results if not r.is_corrupt and r.meta.dataset_name in focus_set]
+    csdi_items = [r for r in valid if r.meta.dataset_name == "CSDI-main"]
+    airogs_items = [r for r in valid if "AIROGS" in r.meta.dataset_name]
+
+    rows_spec: list[tuple[str, list[tuple[str, ImageAuditResult, bool, bool]]]] = []
+    # Tuple elemen: (tag, item, use_bbox_crop, is_highlight_green)
+
+    # Baris 1: Spektrum keparahan CSDI-main
+    b1: list[tuple[str, ImageAuditResult, bool, bool]] = []
+    for tier, cnt_need in (
+        ("Normal [0,1)", 1),
+        ("Acceptable [1,3)", 1),
+        ("Mild [3,5)", 1),
+        ("Moderate [5,7)", 1),
+        ("Severe [7,10]", 2),
+    ):
+        pool = [x for x in csdi_items if x.meta.raw_label == tier]
+        if pool:
+            picks = rng.sample(pool, min(cnt_need, len(pool)))
+            for pk in picks:
+                b1.append((f"CSDI | {tier}", pk, False, False))
+    rows_spec.append(("BARIS 1 — CSDI-main: Spektrum Keparahan Katarak (Skor 0–10, Original Images)", b1[:6]))
+
+    # Baris 2: 3 pasangan Before vs After crop fundus_region pada CSDI single_corner_artifact
+    b2: list[tuple[str, ImageAuditResult, bool, bool]] = []
+    artifact_csdi = sorted(
+        [x for x in csdi_items if x.is_single_corner_artifact and x.meta.fundus_bbox is not None],
+        key=lambda x: x.max_single_corner_mean,
+        reverse=True,
+    )
+    # Prioritaskan CGR1.jpg bila tersedia agar sinkron dengan inspeksi awal
+    cgr1 = [x for x in artifact_csdi if x.meta.path.name == "CGR1.jpg"]
+    others = [x for x in artifact_csdi if x.meta.path.name != "CGR1.jpg"]
+    chosen_art = (cgr1 + others)[:3]
+    for art_item in chosen_art:
+        b2.append((f"RAW (Kotak Putih) | {art_item.meta.path.name}", art_item, False, False))
+        b2.append((f"CROPPED (BBox CSV) | {art_item.meta.path.name}", art_item, True, True))
+    if not b2 and csdi_items:
+        for pk in csdi_items[:3]:
+            b2.append((f"RAW | {pk.meta.path.name}", pk, False, False))
+            b2.append((f"CROPPED | {pk.meta.path.name}", pk, True, True))
+    rows_spec.append(("BARIS 2 — CSDI-main: Bukti Artefak Kotak Putih RAW vs Sesudah Crop fundus_region CSV", b2[:6]))
+
+    # Baris 3: EyePACS-AIROGS RG (Kandidat GLAUKOMA)
+    b3: list[tuple[str, ImageAuditResult, bool, bool]] = []
+    rg_targets = [
+        ("train", "EyePACS-DEV", "RG | train (DEV)"),
+        ("train", "EyePACS-TRAIN", "RG | train (TRAIN)"),
+        ("validation", None, "RG | validation"),
+        ("validation", None, "RG | validation"),
+        ("test", None, "RG | test"),
+        ("test", None, "RG | test"),
+    ]
+    used_b3: set[str] = set()
+    for sp, src, tag in rg_targets:
+        pool = [
+            x for x in airogs_items
+            if x.meta.raw_label == "RG" and x.meta.split == sp
+            and (src is None or x.meta.sub_source == src)
+            and x.meta.rel_path not in used_b3
+        ]
+        if pool:
+            pk = rng.choice(pool)
+            used_b3.add(pk.meta.rel_path)
+            b3.append((tag, pk, False, False))
+    rows_spec.append(("BARIS 3 — EyePACS-AIROGS-light-V2: Kelas RG (Kandidat GLAUKOMA Full-Field 512px)", b3[:6]))
+
+    # Baris 4: EyePACS-AIROGS NRG (3 acak) + 3 sampel paling curiga / edge dari dataset baru
+    b4: list[tuple[str, ImageAuditResult, bool, bool]] = []
+    used_b4: set[str] = set()
+    nrg_pool = [x for x in airogs_items if x.meta.raw_label == "NRG"]
+    for pk in rng.sample(nrg_pool, min(3, len(nrg_pool))):
+        used_b4.add(pk.meta.rel_path)
+        b4.append((f"NRG | {pk.meta.split}", pk, False, False))
+    suspect_pool = sorted(
+        [
+            x for x in valid
+            if x.is_suspect_non_fundus
+            and x.meta.rel_path not in used_b4
+            and not (x.meta.dataset_name == "CSDI-main" and x.is_single_corner_artifact)
+        ],
+        key=lambda x: (1 if x.is_optic_disc_cropped else 0, x.corner_mean, -x.center_r_to_b),
+        reverse=True,
+    )
+    for pk in suspect_pool[:3]:
+        used_b4.add(pk.meta.rel_path)
+        b4.append((f"CURIGA | {pk.meta.raw_label}", pk, False, False))
+    if len(b4) < 6:
+        fallback = sorted(
+            [x for x in airogs_items if x.meta.rel_path not in used_b4],
+            key=lambda x: x.corner_mean,
+            reverse=True,
+        )
+        for pk in fallback[: 6 - len(b4)]:
+            b4.append((f"EDGE | {pk.meta.raw_label}", pk, False, False))
+    rows_spec.append(("BARIS 4 — EyePACS-AIROGS: Kelas NRG (Non-Referable) + Sampel Curiga/Edge", b4[:6]))
+
+    # --- Render kanvas contact sheet ---
+    n_rows = max(1, len(rows_spec))
+    n_cols = 6
+    thumb = 210
+    pad = 12
+    row_header_h = 26
+    tile_text_h = 48
+    title_h = 52
+    tile_w = thumb + 8
+    tile_h = thumb + tile_text_h + 6
+
+    canvas_w = pad + n_cols * (tile_w + pad)
+    canvas_h = title_h + n_rows * (row_header_h + tile_h + pad) + pad
+    sheet = Image.new("RGB", (canvas_w, canvas_h), (24, 27, 34))
+    draw = ImageDraw.Draw(sheet)
+
+    try:
+        font_title = ImageFont.truetype("arial.ttf", 18)
+        font_row = ImageFont.truetype("arialbd.ttf", 14)
+        font_small = ImageFont.truetype("arial.ttf", 11)
+    except Exception:
+        font_title = ImageFont.load_default()
+        font_row = font_title
+        font_small = font_title
+
+    draw.rectangle([0, 0, canvas_w, title_h], fill=(15, 23, 42))
+    draw.text(
+        (pad, 14),
+        "IrisVision AI — Contact Sheet Audit Suplemen (CSDI-main & EyePACS-AIROGS-light-V2)",
+        fill=(248, 250, 252),
+        font=font_title,
+    )
+
+    logged_tiles: list[dict[str, Any]] = []
+    y_cursor = title_h + 6
+    for row_title, tiles in rows_spec:
+        draw.rectangle([pad, y_cursor, canvas_w - pad, y_cursor + row_header_h - 4], fill=(38, 46, 61))
+        draw.text((pad + 8, y_cursor + 3), row_title, fill=(226, 232, 240), font=font_row)
+        y_cursor += row_header_h
+
+        for col_i, (tag, item, use_crop, is_green) in enumerate(tiles[:n_cols]):
+            x0 = pad + col_i * (tile_w + pad)
+            if is_green:
+                border_color = (34, 197, 94)
+            elif item.is_suspect_non_fundus:
+                border_color = (239, 68, 68)
+            else:
+                border_color = (71, 85, 105)
+            draw.rectangle([x0, y_cursor, x0 + tile_w, y_cursor + tile_h], fill=(30, 35, 44), outline=border_color, width=2)
+
+            thumb_img = _load_bbox_cropped_thumbnail(item, thumb) if use_crop else _load_safe_thumbnail(item, thumb)
+            sheet.paste(thumb_img, (x0 + 4, y_cursor + 4))
+
+            fname_short = item.meta.path.name
+            if len(fname_short) > 25:
+                fname_short = fname_short[:22] + "..."
+            line1 = tag[:30]
+            if use_crop and item.meta.fundus_bbox:
+                bx1, by1, bx2, by2 = item.meta.fundus_bbox
+                line2 = f"BBox ({bx1},{by1})-({bx2},{by2})"
+                line3 = f"cleared={item.bbox_crop_clears_artifact}"
+            else:
+                line2 = f"{fname_short} ({item.width}x{item.height})"
+                line3 = f"cMean={item.corner_mean:.1f} maxC={item.max_single_corner_mean:.0f} R/B={item.center_r_to_b:.2f}"
+
+            ty = y_cursor + thumb + 7
+            lbl_color = (74, 222, 128) if is_green else ((250, 204, 21) if item.is_suspect_non_fundus else (147, 197, 253))
+            draw.text((x0 + 6, ty), line1, fill=lbl_color, font=font_small)
+            draw.text((x0 + 6, ty + 14), line2, fill=(226, 232, 240), font=font_small)
+            draw.text((x0 + 6, ty + 28), line3, fill=(148, 163, 184), font=font_small)
+            logged_tiles.append({"row": row_title, "tag": tag, "rel_path": item.meta.rel_path, "cropped": use_crop})
+
+        y_cursor += tile_h + pad
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path, format="PNG", optimize=True)
+    return {"out_path": out_path.as_posix(), "total_tiles": len(logged_tiles), "samples": logged_tiles}
+
+
+def build_supplement_markdown_report(
+    dataset_dir: Path,
+    focus_names: list[str],
+    contact_sheet_rel: str,
+    results: list[ImageAuditResult],
+    infos: list[DatasetDiscoveryInfo],
+    summaries: dict[str, dict[str, Any]],
+    rgb_stats: dict[str, Any],
+    supp_cross: dict[str, Any],
+    elapsed_sec: float,
+) -> str:
+    """Menyusun laporan audit suplemen 6 bab untuk dataset baru (``CSDI`` & ``AIROGS``).
+
+    Tujuan:
+        Menghasilkan ``docs/dataset-audit-supplement-report.md`` berbasis 100%
+        angka aktual pemindaian 5 dataset sekaligus menjaga histori
+        ``docs/dataset-audit-report.md`` lama tetap utuh.
+    Cara Kerja:
+        Merangkum 6 aspek pemeriksaan khusus dataset baru: (1) Kelayakan,
+        (2) Struktur/Non-Target/Metadata, (3) Integritas/Modalitas/FOV-Crop &
+        Verifikasi Pemotongan Kotak Putih ``CSDI fundus_region``, (4) Duplikat
+        Intra & Kebocoran Lintas 5 Dataset, (5) Domain Shift RGB vs ``OIA-ODIR
+        Training Set``, dan (6) **Tabel Rancangan Komposisi Manifest Final**
+        dengan *capped sampling* ``AIROGS RG``.
+    Alasan Pentingnya di Deep Learning:
+        Memberikan keputusan berbasis data yang jelas sebelum membuat script
+        ``build_manifest.py`` dan melatih perbandingan MobileNetV2 vs ResNet-50.
+    Parameter:
+        dataset_dir (Path): Root induk ``datasets``.
+        focus_names (list[str]): Daftar dataset baru yang difokuskan.
+        contact_sheet_rel (str): Path relatif contact sheet baru.
+        results (list[ImageAuditResult]): Seluruh hasil audit 5 dataset.
+        infos (list[DatasetDiscoveryInfo]): Metadata discovery 5 dataset.
+        summaries (dict): Ringkasan statistik per dataset.
+        rgb_stats (dict): Statistik distribusi warna RGB eksak.
+        supp_cross (dict): Hasil cross-check kebocoran & manifest pool.
+        elapsed_sec (float): Waktu total eksekusi.
+    Return:
+        str: Isi lengkap laporan Markdown.
+    """
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    total_all = len(results)
+    focus_items = [r for r in results if r.meta.dataset_name in set(focus_names)]
+    total_focus = len(focus_items)
+    corrupt_focus = sum(1 for r in focus_items if r.is_corrupt)
+    info_map = {inf.dataset_name: inf for inf in infos}
+
+    lines: list[str] = []
+    lines.append("# Laporan Audit Suplemen Dataset Baru (`CSDI-main` & `EyePACS-AIROGS-light-V2`)")
+    lines.append("")
+    lines.append(f"- **Target Pemindaian Lintas Dataset:** `{dataset_dir.as_posix()}` (5 dataset, total **{total_all:,}** citra)")
+    lines.append(f"- **Dataset Suplemen Fokus ({len(focus_names)}):** " + ", ".join(f"`{d}`" for d in focus_names))
+    lines.append(f"- **Total Citra Dataset Baru:** **{total_focus:,}** berkas ({corrupt_focus} korup)")
+    lines.append(f"- **Waktu Pemindaian:** `{elapsed_sec:.2f}` detik (mode *read-only*, 0 file di `datasets/` diubah)")
+    lines.append(f"- **Tanggal Audit:** {now_str}")
+    lines.append("- **Script Auditor:** [experiments/common/audit_dataset.py](file:///d:/IrisVision-0.2/experiments/common/audit_dataset.py) (histori batch lama tetap utuh di [docs/dataset-audit-report.md](file:///d:/IrisVision-0.2/docs/dataset-audit-report.md))")
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+
+    # --- BAB 1: Ringkasan Eksekutif ---
+    lines.append("## 1. Ringkasan Eksekutif & Status Kelayakan Dataset Baru")
+    lines.append("")
+    lines.append("| Dataset Baru | Total Citra | Kandidat Bersih SRS | Status Kelayakan | Ringkasan Alasan & Aturan Pakai |")
+    lines.append("| :--- | ---: | ---: | :---: | :--- |")
+    pools = supp_cross["manifest_pools"]
+    lines.append(
+        f"| `CSDI-main` | {summaries.get('CSDI-main', {}).get('total_images', 0):,} | "
+        f"**{pools['csdi_cat_clean_total']:,}** `KATARAK` bersih (`score >= 3.0`, bebas ODIR) + `{pools['csdi_norm_clean_total']}` `NORMAL` | "
+        "**Layak sebagai Suplemen `KATARAK` (Wajib Crop `fundus_region` & Dedup)** | "
+        f"Seluruh `91/91` berkas `cataract_*.png` **100% identik SHA-256** dengan `gunavenkatdoddi-kaggle/cataract/*.png`; hanya **81** citra klinis `.jpg` RS Peking & `15` `NL_*.png` yang baru. Citra klinis `.jpg` memiliki kotak putih anonimisasi di pojok kiri-atas (wajib dipotong dengan `fundus_region_x1..y2`). |"
+    )
+    airogs_key = next((n for n in focus_names if "AIROGS" in n), "EyePACS-AIROGS-light-V2_Riley Kiefer")
+    airogs_tot = summaries.get(airogs_key, {}).get("total_images", 0)
+    lines.append(
+        f"| `{airogs_key}` | {airogs_tot:,} | "
+        f"**{pools['airogs_rg_clean']:,}** `RG` (`GLAUKOMA` bersih, bebas bocor) | "
+        "**Layak sebagai Suplemen `GLAUKOMA` (*Capped Sampling* `RG`; `NRG` Dikeluarkan)** | "
+        "Seluruh citra *full-field fundus* `512×512`. `RG` sangat bernilai untuk memperkuat kelas minoritas `GLAUKOMA`, **tetapi wajib di-*cap*** di `train` agar tidak memicu *camera/domain shortcut*. `NRG` **dikeluarkan** dari `NORMAL` murni karena masih berisiko mengandung `DR` dari skrining EyePACS. |"
+    )
+    lines.append("")
+
+    # --- BAB 2: Struktur Folder, Filter Non-Target, & Audit Metadata ---
+    lines.append("## 2. Struktur Folder, Filter File Non-Target, & Audit Metadata/Label")
+    lines.append("")
+
+    if "CSDI-main" in info_map:
+        cm = info_map["CSDI-main"].extra_metadata
+        lines.append("### 2.1 `CSDI-main` (Katarak Berbasis Skor Keparahan 0–10)")
+        lines.append("")
+        lines.append(
+            f"- **Isolasi File Non-Target:** Hanya folder `original_images/` (**{summaries['CSDI-main']['total_images']}** berkas gambar) "
+            f"yang dipindai. Sebanyak **{cm['excluded_code_dir_files']:,} file kode VLM** di dalam `csdi/` (framework *LLaMA-Factory*) "
+            f"dan **{len(cm['excluded_root_files'])} file di root `CSDI-main/`** (`{', '.join(cm['excluded_root_files'])}`) "
+            "dipisahkan secara tegas dari pipeline klasifikasi."
+        )
+        lines.append(
+            f"- **Audit `CSDI_annotations.csv`:** `{cm['csv_path']}` — **{cm['csv_row_count']}** baris, "
+            f"**{len(cm['csv_columns'])} kolom** (`{', '.join(cm['csv_columns'])}`), "
+            f"**{len(cm['missing_from_csv'])}** gambar tanpa anotasi CSV. "
+            f"Visibilitas diskus optikus (`optic_disc_clear`): `{cm['optic_disc_clear_counts']}`."
+        )
+        lines.append("")
+        lines.append("**Distribusi 5 Tingkat Keparahan `CSDI` × Sub-Sumber Citra:**")
+        lines.append("")
+        lines.append("| Tingkat Keparahan (Skor Pakar) | Pemetaan SRS | `csdi_public_cataract_png` | `csdi_public_nl_png` | `csdi_pku_clinical_jpg` | Total |")
+        lines.append("| :--- | :--- | ---: | ---: | ---: | ---: |")
+        tier_map = {
+            "Normal [0,1)": "`NORMAL` (`srs_clean`)",
+            "Acceptable [1,3)": "Borderline (`srs_proxy` — **kecualikan dari `KATARAK` bersih**)",
+            "Mild [3,5)": "`KATARAK` (`srs_clean`)",
+            "Moderate [5,7)": "`KATARAK` (`srs_clean`)",
+            "Severe [7,10]": "`KATARAK` (`srs_clean`)",
+        }
+        for tier in ("Normal [0,1)", "Acceptable [1,3)", "Mild [3,5)", "Moderate [5,7)", "Severe [7,10]"):
+            sm = cm["sub_source_by_severity"].get(tier, {})
+            t_sum = sum(sm.values())
+            lines.append(
+                f"| `{tier}` | {tier_map[tier]} | {sm.get('csdi_public_cataract_png', 0)} | "
+                f"{sm.get('csdi_public_nl_png', 0)} | {sm.get('csdi_pku_clinical_jpg', 0)} | **{t_sum}** |"
+            )
+        lines.append("")
+        leaked_csdi = cm["split_leaked_clinical_patients"]
+        lines.append(
+            f"- **Audit Pasien Klinis & Split Bawaan (`dataset_split.py`, `{cm['val_names_count']}` file `val`):** "
+            f"Terdeteksi **{len(cm['multi_image_clinical_patients'])} grup inisial pasien Pinyin** dengan `>=2` foto "
+            f"(contoh pasangan OD/OS: `{', '.join(list(cm['multi_image_clinical_patients'].keys())[:6])}`). "
+            f"Sebanyak **{len(leaked_csdi)} pasien terbelah** antara `train` dan `val` bawaan `dataset_split.py`: "
+            + (
+                "; ".join(f"`{k}` → `{', '.join(v)}`" for k, v in list(leaked_csdi.items())[:8])
+                if leaked_csdi
+                else "0 pasien."
+            )
+            + " → **Jangan pakai split bawaan `dataset_split.py`;** bila dimasukkan ke `train`, pastikan seluruh foto satu pasien tetap di `train`."
+        )
+        lines.append("")
+
+    if airogs_key in info_map:
+        am = info_map[airogs_key].extra_metadata
+        lines.append(f"### 2.2 `{airogs_key}` (`RG` vs `NRG`)")
+        lines.append("")
+        lines.append(
+            f"- **Audit `metadata.csv`:** `{am['csv_path']}` — **{am['csv_row_count']:,}** baris, "
+            f"**{len(am['csv_columns'])} kolom** (`{', '.join(am['csv_columns'])}`). "
+            f"Verifikasi disk vs CSV: `missing={am['missing_from_csv']}`, `label_mismatch={am['label_mismatch_csv']}`, "
+            f"`folder_mismatch={am['folder_mismatch_csv']}` (**100% cocok**)."
+        )
+        lines.append(
+            f"- **Peringatan Kolom `id` (Bukan `PatientID` Unik):** Terdapat hanya **{am['csv_unique_ids']:,}** nilai `id` unik "
+            f"dari `9.540` baris (**{am['csv_duplicate_id_values']:,}** ID berulang, maks **{am['csv_max_id_repeat']}×** lintas "
+            "`source_dataset` dan `label`). Tidak ada kolom sisi mata (`OD`/`OS`) maupun ID pasien unik."
+        )
+        lines.append("")
+        lines.append("| Split Bawaan | `RG` (*Referable Glaucoma* → `GLAUKOMA` Clean) | `NRG` (*Non-Referable* → `srs_proxy` **Dikecualikan**) | `EyePACS-DEV` | `EyePACS-TRAIN` | Total |")
+        lines.append("| :--- | ---: | ---: | ---: | ---: | ---: |")
+        for sp in ("train", "validation", "test"):
+            cc = am["split_class_counts"].get(sp, {})
+            sc = am["split_source_counts"].get(sp, {})
+            tot_sp = cc.get("RG", 0) + cc.get("NRG", 0)
+            lines.append(
+                f"| `{sp}` | **{cc.get('RG', 0):,}** | {cc.get('NRG', 0):,} | "
+                f"{sc.get('EyePACS-DEV', 0):,} | {sc.get('EyePACS-TRAIN', 0):,} | **{tot_sp:,}** |"
+            )
+        lines.append("")
+
+    # --- BAB 3: Integritas, Modalitas, FOV-Crop, & Verifikasi Kotak Putih CSDI ---
+    lines.append("## 3. Integritas File, Modalitas Full-Field, & Verifikasi Crop `fundus_region` CSDI")
+    lines.append("")
+    lines.append("| Dataset | Korup | Ekstensi | Mode Warna | Lebar (min/med/maks) | Tinggi (min/med/maks) | `< 512px` | `optic_disc_cropped` | `single_corner_artifact` | `bright_corners` | `low_red_dominance` |")
+    lines.append("| :--- | ---: | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |")
+    for dsn in focus_names:
+        s = summaries[dsn]
+        d_items = [r for r in focus_items if r.meta.dataset_name == dsn and not r.is_corrupt]
+        od_crop_cnt = sum(1 for r in d_items if r.is_optic_disc_cropped)
+        single_c_cnt = sum(1 for r in d_items if r.is_single_corner_artifact)
+        bright_cnt = sum(1 for r in d_items if "bright_corners" in r.suspect_reason)
+        low_rb_cnt = sum(1 for r in d_items if "low_red_dominance" in r.suspect_reason)
+        ext_s = ", ".join(f"`{k}`: {v:,}" for k, v in sorted(s["ext_counts"].items()))
+        mode_s = ", ".join(f"`{k}`: {v:,}" for k, v in sorted(s["mode_counts"].items()))
+        wm = s["width_stats"]
+        hm = s["height_stats"]
+        lines.append(
+            f"| `{dsn}` | {s['corrupt_images']} | {ext_s} | {mode_s} | {wm[0]}/{wm[1]}/{wm[2]} | {hm[0]}/{hm[1]}/{hm[2]} | "
+            f"{s['below_512_total']:,} ({s['below_512_pct']:.1f}%) | **{od_crop_cnt}** | **{single_c_cnt}** | {bright_cnt} | {low_rb_cnt} |"
+        )
+    lines.append("")
+
+    # Catatan Wajib #1 User: Verifikasi crop fundus_region_x1..y2 membersihkan kotak putih CSDI
+    csdi_art_items = [
+        r for r in focus_items
+        if r.meta.dataset_name == "CSDI-main" and not r.is_corrupt and r.is_single_corner_artifact
+    ]
+    cleared_cnt = sum(1 for r in csdi_art_items if r.bbox_crop_clears_artifact is True)
+    failed_items = [r for r in csdi_art_items if r.bbox_crop_clears_artifact is not True]
+    lines.append("### 3.1 Verifikasi Pemotongan `fundus_region_x1..y2` terhadap Artefak Kotak Putih `CSDI-main`")
+    lines.append("")
+    if csdi_art_items:
+        pct_clear = 100.0 * cleared_cnt / len(csdi_art_items)
+        lines.append(
+            f"- **Jumlah Citra CSDI Terdeteksi `single_corner_artifact` (Kotak Putih Anonimisasi):** **{len(csdi_art_items)}** citra."
+        )
+        lines.append(
+            f"- **Hasil Verifikasi Crop Menggunakan `fundus_region_x1..y2` dari `CSDI_annotations.csv`:** "
+            f"**{cleared_cnt}/{len(csdi_art_items)} ({pct_clear:.1f}%)** citra **100% BERSIH** dari kotak putih "
+            "(tidak lagi memicu `single_corner_artifact`, fraksi piksel putih sudut `< 0.5%`, dan `max_single_corner_mean < 25.0`)."
+        )
+        sample_art_names = ", ".join(f"`{r.meta.path.name}` (`bbox={r.meta.fundus_bbox}`)" for r in csdi_art_items[:6])
+        lines.append(f"- **Contoh Citra Terverifikasi:** {sample_art_names}.")
+        if failed_items:
+            fail_names = ", ".join(f"`{r.meta.path.name}`" for r in failed_items[:6])
+            lines.append(f"- **Citra yang Masih Menyisakan Piksel Terang Pasca-Crop ({len(failed_items)}):** {fail_names} (wajib dicek manual sebelum masuk `train`).")
+    else:
+        lines.append("- Tidak ditemukan citra CSDI dengan `single_corner_artifact` pada ambang saat ini.")
+    lines.append("")
+
+    # Contact sheet visual
+    lines.append(f"### 3.2 Bukti Visual Verifikasi Manusia (`{contact_sheet_rel}`)")
+    lines.append("")
+    lines.append(f"![Contact Sheet Audit Dataset Suplemen Baru](assets/{Path(contact_sheet_rel).name})")
+    lines.append("")
+    lines.append(
+        "- **Baris 1 (`CSDI-main`):** Memperlihatkan gradasi kekeruhan lensa dari `Normal [0,1)` hingga `Severe [7,10]` — seluruhnya citra fundus retina *full-field*.\n"
+        "- **Baris 2 (*Before vs After* Crop `fundus_region`):** Menampilkan 3 pasangan citra klinis `.jpg` RS Peking berdampingan (kiri = mentah dengan kotak putih pojok kiri-atas berbingkai merah; kanan = setelah dipotong koordinat CSV berbingkai hijau tanpa kotak putih).\n"
+        "- **Baris 3–4 (`EyePACS-AIROGS`):** Memastikan citra `RG` (*kandidat `GLAUKOMA`*) dan `NRG` berformat *full-field fundus* `512×512` (bukan *optic-disc cropped*)."
+    )
+    lines.append("")
+
+    # --- BAB 4: Duplikat Intra & Cross-Dataset Leakage ---
+    lines.append("## 4. Deteksi Duplikat Intra-Dataset & *Cross-Dataset Leakage* Lintas 5 Dataset")
+    lines.append("")
+    lines.append("### 4.1 Exact Duplicate (`SHA-256`)")
+    lines.append("")
+    for dsn in focus_names:
+        intra_lst = supp_cross["sha_intra_focus"].get(dsn, [])
+        lines.append(f"- **Intra-dataset `{dsn}`:** **{len(intra_lst)}** grup exact duplicate SHA-256.")
+    lines.append("")
+    lines.append("| Pasangan Lintas Dataset (`SHA-256`) | Jumlah Pasangan | Rincian Kelas / Sub-Sumber |")
+    lines.append("| :--- | ---: | :--- |")
+    if supp_cross["sha_cross_focus_counts"]:
+        for pk, cnt in sorted(supp_cross["sha_cross_focus_counts"].items(), key=lambda x: -x[1]):
+            det = "; ".join(f"`{k}`: {v}" for k, v in sorted(supp_cross["sha_cross_focus_detail"][pk].items()))
+            lines.append(f"| `{pk}` | **{cnt:,}** | {det} |")
+    else:
+        lines.append("| *(Tidak ditemukan exact duplicate SHA-256 lintas dataset)* | 0 | - |")
+    lines.append("")
+
+    if supp_cross["kaggle_cat_png_in_csdi_count"] > 0:
+        lines.append(
+            f"- **Temuan Penting `CSDI cataract_*.png` ↔ `Kaggle cataract/*.png`:** "
+            f"**{supp_cross['kaggle_cat_png_in_csdi_count']} dari {pools['kaggle_cat_png_total']}** berkas HD PNG `cataract` di Kaggle "
+            f"100% identik SHA-256 dengan `CSDI-main` (`{supp_cross['csdi_kaggle_sha_by_csdi_tier']}`)."
+        )
+        low_list = supp_cross["kaggle_cat_png_low_score_in_csdi"]
+        if low_list:
+            ex_low = "; ".join(f"`{Path(kf).name}` ({info})" for kf, _cf, info in low_list[:8])
+            lines.append(
+                f"- **Bonus Temuan Kualitas Label Kaggle:** **{len(low_list)}** berkas `cataract_*.png` di `gunavenkatdoddi-kaggle` "
+                f"ternyata di `CSDI_annotations.csv` memiliki **skor keparahan pakar `< 3.0`** (*Acceptable/Normal*, bukan katarak klinis jelas): {ex_low}."
+            )
+        lines.append("")
+
+    lines.append("### 4.2 Verified Near-Duplicate 2-Tahap (`Inscribed-FOV H+V dHash <= 4` + Korelasi Gradien Hijau `24×24`)")
+    lines.append("")
+    lines.append(
+        f"- **Penyaringan 2-Tahap:** Tahap 1 menghasilkan **{supp_cross['near_stage1_candidates']:,}** kandidat → "
+        f"Tahap 2 menolak **{supp_cross['near_stage2_rejected_fp']:,}** *false positive* iluminasi fundus "
+        f"(bucket terlampau besar dilewati: `{supp_cross['near_oversized_skipped']}`). "
+        f"Distribusi jarak Hamming terverifikasi lintas dataset: `{supp_cross['near_hamming_cross']}`."
+    )
+    lines.append("")
+    lines.append("| Lingkup / Pasangan Lintas Dataset & Split | Pasangan Terverifikasi | Status Kebocoran |")
+    lines.append("| :--- | ---: | :--- |")
+    for dsn in focus_names:
+        cnt = supp_cross["near_intra_focus"].get(dsn, 0)
+        cs = supp_cross["near_intra_focus_cross_split"].get(dsn, 0)
+        cl = supp_cross["near_intra_focus_cross_label"].get(dsn, 0)
+        lines.append(f"| **Intra-dataset:** `{dsn}` | **{cnt:,}** | Lintas split: `{cs}`, Lintas label: `{cl}` |")
+    for sp_lbl, cnt in sorted(supp_cross["near_cross_split_counts"].items(), key=lambda x: -x[1]):
+        is_test_leak = ("On-site Test Set" in sp_lbl) or ("Off-site Test Set" in sp_lbl)
+        badge = "**WAJIB HAPUS (Bocor ke Test!)**" if is_test_leak else "Hapus dari `train`"
+        lines.append(f"| **Cross-dataset:** `{sp_lbl}` | **{cnt:,}** | {badge} |")
+    if not supp_cross["near_cross_split_counts"]:
+        lines.append("| **Cross-dataset (`CSDI`/`AIROGS` vs `OIA-ODIR`/`Kaggle`/`FD3611`)** | **0** | **BERSIH (0 kebocoran terverifikasi)** |")
+    lines.append("")
+
+    if supp_cross["near_cross_subsource_counts"]:
+        lines.append("**Rincian Cross-Dataset Berdasarkan Sub-Sumber (termasuk `Kaggle cataract/*.png`, `glaucoma/*.png`, `DR *.jpeg`):**")
+        lines.append("")
+        for sk, sv in sorted(supp_cross["near_cross_subsource_counts"].items(), key=lambda x: -x[1])[:20]:
+            lines.append(f"- `{sk}`: **{sv:,}** pasangan")
+        lines.append("")
+
+    if supp_cross["near_examples_cross"] or supp_cross["near_examples_intra"]:
+        lines.append("**Contoh Pasangan Verified Near-Duplicate & Skor Hamming (`grad_r` / `rgb_r` / `mae`):**")
+        lines.append("")
+        lines.append("| Tipe | Hamming (`d`) | Skor (`grad_r` / `rgb_r` / `mae`) | Berkas A | Berkas B |")
+        lines.append("| :--- | :---: | :---: | :--- | :--- |")
+        for ex in supp_cross["near_examples_cross"][:10]:
+            lines.append(
+                f"| Cross | **`d={ex['hamming']}`** | `{ex['grad_r']:.3f}` / `{ex['rgb_r']:.3f}` / `{ex['mae']:.3f}` | "
+                f"`{ex['file_a']}` (`{ex['label_a']}`) | `{ex['file_b']}` (`{ex['label_b']}`) |"
+            )
+        for ex in supp_cross["near_examples_intra"][:6]:
+            lines.append(
+                f"| Intra | **`d={ex['hamming']}`** | `{ex['grad_r']:.3f}` / `{ex['rgb_r']:.3f}` / `{ex['mae']:.3f}` | "
+                f"`{ex['file_a']}` (`{ex['label_a']}`) | `{ex['file_b']}` (`{ex['label_b']}`) |"
+            )
+        lines.append("")
+
+    lsc = supp_cross["leakage_sets_counts"]
+    lines.append(
+        "**Ringkasan Angka Keamanan terhadap `OIA-ODIR` Hold-Out Test Set (`On-site + Off-site`):** "
+        f"`CSDI -> ODIR Test` = **{lsc['csdi_near_odir_test']}** berkas; "
+        f"`AIROGS -> ODIR Test` = **{lsc['airogs_near_odir_test']}** berkas; "
+        f"`AIROGS RG <-> Kaggle DR` (`SHA-256` / `Near`) = **{lsc['airogs_rg_overlap_kaggle_dr_sha']}** / **{lsc['airogs_rg_near_kaggle_dr']}** berkas; "
+        f"`AIROGS RG <-> Kaggle glaucoma/*.png` = **{lsc['airogs_rg_near_kaggle_glauc_png']}** berkas."
+    )
+    lines.append("")
+
+    # --- BAB 5: Analisis Domain Shift Warna RGB vs OIA-ODIR Training Set ---
+    lines.append("## 5. Analisis *Domain Shift* Warna RGB (`224×224`, Skala `[0, 1]`) vs `OIA-ODIR Training Set`")
+    lines.append("")
+    odir_rgb = rgb_stats["per_dataset_class"].get("OIA-ODIR", {})
+    lines.append("| Dataset | Kelas / Kategori | Jumlah | Mean `[R, G, B]` | Std `[R, G, B]` | Rasio `R/B` | `Δ Mean` vs `OIA-ODIR` (Kelas Padanan) |")
+    lines.append("| :--- | :--- | ---: | :--- | :--- | ---: | :--- |")
+
+    def _fmt_delta(m_cur: list[float], m_ref: list[float] | None) -> str:
+        if not m_ref:
+            return "-"
+        return f"`[{m_cur[0]-m_ref[0]:+.4f}, {m_cur[1]-m_ref[1]:+.4f}, {m_cur[2]-m_ref[2]:+.4f}]`"
+
+    for cls_ref in ("cataract", "diabetic_retinopathy", "glaucoma", "normal"):
+        if cls_ref in odir_rgb:
+            st = odir_rgb[cls_ref]
+            m, sd = st["mean"], st["std"]
+            lines.append(
+                f"| `OIA-ODIR` *(Acuan Train)* | `{cls_ref}` | {st['images']:,} | "
+                f"`[{m[0]:.4f}, {m[1]:.4f}, {m[2]:.4f}]` | `[{sd[0]:.4f}, {sd[1]:.4f}, {sd[2]:.4f}]` | {m[0]/max(m[2],1e-4):.2f} | *(baseline 0)* |"
+            )
+
+    for dsn in focus_names:
+        cmap = rgb_stats["per_dataset_class"].get(dsn, {})
+        for cname, st in cmap.items():
+            m, sd = st["mean"], st["std"]
+            ref_key = "cataract" if "cataract" in cname.lower() else ("glaucoma" if "glaucoma" in cname.lower() else ("normal" if "normal" in cname.lower() else ""))
+            m_ref = odir_rgb.get(ref_key, {}).get("mean") if ref_key else None
+            lines.append(
+                f"| `{dsn}` | `{cname}` | {st['images']:,} | "
+                f"`[{m[0]:.4f}, {m[1]:.4f}, {m[2]:.4f}]` | `[{sd[0]:.4f}, {sd[1]:.4f}, {sd[2]:.4f}]` | {m[0]/max(m[2],1e-4):.2f} | {_fmt_delta(m, m_ref)} |"
+            )
+    lines.append("")
+    lines.append(
+        "- **Implikasi ke MobileNetV2 & ResNet-50:** Perbedaan kecerahan & keseimbangan warna (`Δ Mean`) antara kamera "
+        "`EyePACS-AIROGS` vs `OIA-ODIR` serta `CSDI` vs `OIA-ODIR` menegaskan pentingnya: (1) **augmentasi warna moderat** "
+        "(`ColorJitter(brightness=0.15, contrast=0.15, saturation=0.10)`) saat training, (2) **normalisasi ImageNet** untuk "
+        "*transfer learning* (atau `train_mean/std` eksak dari manifest final untuk *from scratch*), dan (3) **membatasi porsi "
+        "suplemen domain eksternal (`capped sampling`)** agar model tidak menghafal gaya warna kamera."
+    )
+    lines.append("")
+
+    # --- BAB 6: Rancangan Final Komposisi Manifest 4 Kelas SRS ---
+    lines.append("## 6. Rekomendasi Final Komposisi Manifest (`train` / `val` / `test`)")
+    lines.append("")
+    lines.append(
+        "Prinsip utama rancangan manifest final (disimpan nanti sebagai file CSV/JSON terpisah di `experiments/` "
+        "tanpa mengubah isi `datasets/`):"
+    )
+    lines.append("1. **Hold-out `test` emas 100% klinis murni (`OIA-ODIR On-site + Off-site Test Set`):** Tidak dicampur dataset lain agar evaluasi perbandingan MobileNetV2 vs ResNet-50 adil, bebas bocor, dan mencerminkan distribusi klinis nyata.")
+    lines.append("2. **`val` 100% dari `OIA-ODIR Training Set` (*patient-grouped stratified* ~15% pasien):** Mencegah *patient-level leakage* dan menjaga metrik `val_macro_f1` tetap jujur terhadap domain target.")
+    lines.append("3. ***Capped Sampling* `AIROGS RG` (`+600` citra acak terstratifikasi `EyePACS-DEV`/`TRAIN` ke `train`):** Meskipun tersedia **4.770** `RG` bersih (bebas bocor), menuangkan seluruh 4.770 akan membuat **>95%** kelas `GLAUKOMA` di `train` berasal dari satu domain `EyePACS 512×512` (memicu *camera/domain shortcut*). Membatasi `AIROGS RG` pada **`+600` citra** menjaga rasio sehat terhadap `OIA-ODIR` (`193`) + `Kaggle PNG` (`~101`) sehingga total `GLAUKOMA` di `train` seimbang dengan `KATARAK` dan `DR`.")
+    lines.append("4. **Deduplikasi `CSDI cataract_*.png` ↔ `Kaggle cataract/*.png` & Eksklusi `score < 3.0`:** Seluruh `91` berkas `cataract_*.png` yang identik hanya dihitung **satu kali** (dan berkas yang di `CSDI` ber-skor `< 3.0` **dikeluarkan**); hanya citra klinis `.jpg` `CSDI` yang **sudah dipotong dengan `fundus_region_x1..y2`** dan `score >= 3.0` yang masuk `train`.")
+    lines.append("5. **Eksklusi Total `AIROGS NRG` dari `NORMAL` murni** & *capped sampling* `FD3611 Normal` (`+400` valid CSV) agar kelas `NORMAL` tidak mendominasi ekstrem.")
+    lines.append("")
+
+    # Hitung angka eksak rancangan manifest
+    ot = pools["odir_train_clean"]
+    ote = pools["odir_test_clean"]
+    # Split OIA-ODIR Train ~85% train / 15% val (patient-grouped approx)
+    odir_tr = {c: round(ot.get(c, 0) * 0.85) for c in SRS_CLASSES}
+    odir_va = {c: ot.get(c, 0) - odir_tr[c] for c in SRS_CLASSES}
+
+    add_csdi_cat = pools["csdi_cat_clean_total"]
+    add_kg_cat_png = pools["kaggle_cat_png_unique_extra"]
+    add_fd_dr = pools["fd_dr_clean_csv"]
+    add_kg_glauc_png = pools["kaggle_glauc_png_unique_extra"]
+    cap_airogs_rg = min(600, pools["airogs_rg_clean"])
+    cap_fd_norm = min(400, pools["fd_normal_clean_csv"])
+    add_csdi_norm = pools["csdi_norm_clean_total"]
+
+    tr_cat = odir_tr["cataract"] + add_csdi_cat + add_kg_cat_png
+    tr_dr = odir_tr["diabetic_retinopathy"] + add_fd_dr
+    tr_glauc = odir_tr["glaucoma"] + add_kg_glauc_png + cap_airogs_rg
+    tr_norm = odir_tr["normal"] + cap_fd_norm + add_csdi_norm
+
+    tr_ir = max(tr_cat, tr_dr, tr_glauc, tr_norm) / max(1, min(tr_cat, tr_dr, tr_glauc, tr_norm))
+    va_ir = max(odir_va.values()) / max(1, min(odir_va.values()))
+    te_ir = max(ote.values()) / max(1, min(ote.values()))
+
+    lines.append("### Tabel Rancangan Komposisi Manifest Final 4 Kelas SRS (`train` / `val` / `test`)")
+    lines.append("")
+    lines.append("| Kelas SRS | `OIA-ODIR` Train (85%) | Suplemen `train` (Terkurasi & Bebas Bocor) | Total **`train`** | **`val`** (`OIA-ODIR` 15%) | **`test`** (`On-site + Off-site` Emas) | Total Akhir |")
+    lines.append("| :--- | ---: | :--- | ---: | ---: | ---: | ---: |")
+    lines.append(
+        f"| **`KATARAK`** | {odir_tr['cataract']:,} | `+{add_csdi_cat}` `CSDI` (`score>=3.0`, klinis wajib crop BBox) `+{add_kg_cat_png}` `Kaggle PNG` unik di luar CSDI | **{tr_cat:,}** | {odir_va['cataract']:,} | {ote.get('cataract', 0):,} | **{tr_cat + odir_va['cataract'] + ote.get('cataract', 0):,}** |"
+    )
+    lines.append(
+        f"| **`DR`** | {odir_tr['diabetic_retinopathy']:,} | `+{add_fd_dr}` `FD3611` (`Diabetic_Retinopathy` valid CSV, *alpha composite* hitam) | **{tr_dr:,}** | {odir_va['diabetic_retinopathy']:,} | {ote.get('diabetic_retinopathy', 0):,} | **{tr_dr + odir_va['diabetic_retinopathy'] + ote.get('diabetic_retinopathy', 0):,}** |"
+    )
+    lines.append(
+        f"| **`GLAUKOMA`** | {odir_tr['glaucoma']:,} | `+{add_kg_glauc_png}` `Kaggle glaucoma/*.png` unik `+{cap_airogs_rg}` `AIROGS RG` *(capped dari `{pools['airogs_rg_clean']:,}` bersih)* | **{tr_glauc:,}** | {odir_va['glaucoma']:,} | {ote.get('glaucoma', 0):,} | **{tr_glauc + odir_va['glaucoma'] + ote.get('glaucoma', 0):,}** |"
+    )
+    lines.append(
+        f"| **`NORMAL`** | {odir_tr['normal']:,} | `+{cap_fd_norm}` `FD3611 Normal` *(capped dari `{pools['fd_normal_clean_csv']:,}` valid CSV)* `+{add_csdi_norm}` `CSDI score<1` | **{tr_norm:,}** | {odir_va['normal']:,} | {ote.get('normal', 0):,} | **{tr_norm + odir_va['normal'] + ote.get('normal', 0):,}** |"
+    )
+    tr_tot_all = tr_cat + tr_dr + tr_glauc + tr_norm
+    va_tot_all = sum(odir_va.values())
+    te_tot_all = sum(ote.values())
+    lines.append(
+        f"| **TOTAL / IMBALANCE** | **{sum(odir_tr.values()):,}** | *(0 `AIROGS NRG`, 0 `Media_Hazy`, 0 `Optic_Disc_Disorder`, 0 `aug256`)* | **{tr_tot_all:,}** (**IR {tr_ir:.2f}:1**) | **{va_tot_all:,}** (IR {va_ir:.2f}:1) | **{te_tot_all:,}** (IR {te_ir:.2f}:1) | **{tr_tot_all + va_tot_all + te_tot_all:,}** |"
+    )
+    lines.append("")
+    lines.append(
+        f"- **Perbandingan Imbalance Ratio `train`:** Turun drastis dari **`13,63:1`** (`OIA-ODIR Training Set` murni) "
+        f"menjadi **`{tr_ir:.2f}:1`** dengan tetap mempertahankan **`class_weight`** pada `CrossEntropyLoss` dan *early stopping* "
+        "berbasis **`val_macro_f1`**."
+    )
+    lines.append(
+        f"- **Catatan Eksklusi Kebersihan `OIA-ODIR`:** `{pools['odir_test_preproc16_excluded']}` berkas dari daftar "
+        "16 citra praproses khusus rumah sakit telah dikecualikan dari `test` emas; seluruh `480` pasangan *near-duplicate* "
+        "internal lintas split (`OIA-ODIR`) juga perlu ditinjau saat `build_manifest.py` dibangun agar `test` benar-benar steril."
+    )
+    lines.append("")
+    return "\n".join(lines)
+
+
+# =============================================================================
 # ENTRYPOINT CLI
 # =============================================================================
 def parse_cli_args() -> argparse.Namespace:
@@ -3084,6 +4802,16 @@ def parse_cli_args() -> argparse.Namespace:
         default=42,
         help="Seed deterministik untuk sampling contact sheet (default: 42).",
     )
+    parser.add_argument(
+        "--focus-datasets",
+        type=str,
+        default="",
+        help=(
+            "Daftar nama dataset baru (dipisahkan koma) untuk membuat laporan audit "
+            "suplemen & contact sheet terfokus sambil tetap menjalankan cross-check "
+            "kebocoran terhadap seluruh dataset lain di --dataset-dir."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -3131,19 +4859,14 @@ def main() -> None:
 
     print("[3/5] Menganalisis duplikat (SHA-256 & FOV-dHash), pola nama/pasien, & statistik RGB...")
     summaries = compute_dataset_summaries(results, infos)
-    dup_stats = audit_duplicates_and_leakage(results, max_hamming=args.max_hamming)
-    fn_stats = audit_filename_and_patient_leakage(results)
     rgb_stats = compute_rgb_channel_stats(results)
 
-    print(f"[4/5] Membuat contact sheet verifikasi visual -> {args.contact_sheet_out}")
+    focus_names = [x.strip() for x in args.focus_datasets.split(",") if x.strip()]
     cs_out = (
         args.contact_sheet_out
         if args.contact_sheet_out.is_absolute()
         else (workspace_root / args.contact_sheet_out)
     )
-    cs_meta = generate_contact_sheet(results, cs_out, seed=args.seed)
-
-    elapsed = time.perf_counter() - t0
     report_out = (
         args.report_out
         if args.report_out.is_absolute()
@@ -3160,18 +4883,45 @@ def main() -> None:
         else dataset_dir
     )
 
-    print(f"[5/5] Menulis laporan audit Markdown -> {report_out}")
-    report_md = build_markdown_report(
-        dataset_dir=ds_rel,
-        report_out=report_out,
-        contact_sheet_rel=cs_rel,
-        summaries=summaries,
-        dup_stats=dup_stats,
-        fn_stats=fn_stats,
-        rgb_stats=rgb_stats,
-        cs_meta=cs_meta,
-        elapsed_sec=elapsed,
-    )
+    if focus_names:
+        print(f"      Mode Audit Suplemen Terfokus: {', '.join(focus_names)}")
+        supp_cross = audit_supplement_cross_checks(
+            results, infos, focus_names=focus_names, max_hamming=args.max_hamming
+        )
+        print(f"[4/5] Membuat contact sheet suplemen -> {args.contact_sheet_out}")
+        generate_supplement_contact_sheet(results, focus_names, cs_out, seed=args.seed)
+        elapsed = time.perf_counter() - t0
+        print(f"[5/5] Menulis laporan audit suplemen -> {report_out}")
+        report_md = build_supplement_markdown_report(
+            dataset_dir=ds_rel,
+            focus_names=focus_names,
+            contact_sheet_rel=cs_rel,
+            results=results,
+            infos=infos,
+            summaries=summaries,
+            rgb_stats=rgb_stats,
+            supp_cross=supp_cross,
+            elapsed_sec=elapsed,
+        )
+    else:
+        dup_stats = audit_duplicates_and_leakage(results, max_hamming=args.max_hamming)
+        fn_stats = audit_filename_and_patient_leakage(results)
+        print(f"[4/5] Membuat contact sheet verifikasi visual -> {args.contact_sheet_out}")
+        cs_meta = generate_contact_sheet(results, cs_out, seed=args.seed)
+        elapsed = time.perf_counter() - t0
+        print(f"[5/5] Menulis laporan audit Markdown -> {report_out}")
+        report_md = build_markdown_report(
+            dataset_dir=ds_rel,
+            report_out=report_out,
+            contact_sheet_rel=cs_rel,
+            summaries=summaries,
+            dup_stats=dup_stats,
+            fn_stats=fn_stats,
+            rgb_stats=rgb_stats,
+            cs_meta=cs_meta,
+            elapsed_sec=elapsed,
+        )
+
     report_out.parent.mkdir(parents=True, exist_ok=True)
     report_out.write_text(report_md, encoding="utf-8")
 

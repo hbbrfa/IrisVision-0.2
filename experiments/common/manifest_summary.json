@@ -1,0 +1,988 @@
+{
+  "generated_at": "2026-12-25T11:15:24",
+  "elapsed_seconds": 248.41,
+  "parameters": {
+    "datasets_dir": "datasets",
+    "out_csv": "experiments/common/dataset_manifest.csv",
+    "out_summary": "experiments/common/manifest_summary.json",
+    "seed": 42,
+    "val_ratio": 0.15,
+    "airogs_rg_cap": 600,
+    "fd3611_normal_cap": 400,
+    "workers": 8
+  },
+  "canonical_contract": {
+    "class_to_idx": {
+      "cataract": 0,
+      "diabetic_retinopathy": 1,
+      "glaucoma": 2,
+      "normal": 3
+    },
+    "srs_label_map": {
+      "cataract": "KATARAK",
+      "diabetic_retinopathy": "DR",
+      "glaucoma": "GLAUKOMA",
+      "normal": "NORMAL"
+    },
+    "manifest_columns": [
+      "filepath",
+      "split",
+      "class_name",
+      "class_idx",
+      "srs_label",
+      "source_dataset",
+      "source_subset",
+      "patient_id",
+      "eye_side",
+      "crop_bbox",
+      "needs_alpha_composite"
+    ]
+  },
+  "global_scan_overview": {
+    "total_images_scanned": 27555,
+    "corrupt_images_count": 0,
+    "corrupt_images": [],
+    "duplicate_graph_edges": {
+      "sha256": 98,
+      "strict_near_dup": 3965,
+      "conservative_near_dup": 7238
+    }
+  },
+  "distribution": {
+    "split_x_class": {
+      "train": {
+        "cataract": 369,
+        "diabetic_retinopathy": 1518,
+        "glaucoma": 890,
+        "normal": 3027
+      },
+      "val": {
+        "cataract": 41,
+        "diabetic_retinopathy": 208,
+        "glaucoma": 33,
+        "normal": 465
+      },
+      "test": {
+        "cataract": 126,
+        "diabetic_retinopathy": 595,
+        "glaucoma": 97,
+        "normal": 1249
+      }
+    },
+    "split_totals": {
+      "train": 5804,
+      "val": 747,
+      "test": 2067
+    },
+    "imbalance_ratio_by_split": {
+      "train": 8.2,
+      "val": 14.09,
+      "test": 12.88
+    },
+    "overall_by_class": {
+      "cataract": 536,
+      "diabetic_retinopathy": 2321,
+      "glaucoma": 1020,
+      "normal": 4741
+    },
+    "overall_total": 8618,
+    "overall_imbalance_ratio": 8.85,
+    "train_by_source_dataset": {
+      "CSDI-main": {
+        "cataract": 133,
+        "diabetic_retinopathy": 0,
+        "glaucoma": 0,
+        "normal": 8,
+        "total": 141
+      },
+      "EyePACS-AIROGS-light-V2": {
+        "cataract": 0,
+        "diabetic_retinopathy": 0,
+        "glaucoma": 600,
+        "normal": 0,
+        "total": 600
+      },
+      "FD3611": {
+        "cataract": 0,
+        "diabetic_retinopathy": 329,
+        "glaucoma": 0,
+        "normal": 400,
+        "total": 729
+      },
+      "OIA-ODIR": {
+        "cataract": 227,
+        "diabetic_retinopathy": 1189,
+        "glaucoma": 194,
+        "normal": 2619,
+        "total": 4229
+      },
+      "gunavenkatdoddi-kaggle": {
+        "cataract": 9,
+        "diabetic_retinopathy": 0,
+        "glaucoma": 96,
+        "normal": 0,
+        "total": 105
+      }
+    }
+  },
+  "training_recommendations": {
+    "train_rgb_overall": {
+      "mean": [
+        0.31888,
+        0.203968,
+        0.108157
+      ],
+      "std": [
+        0.300232,
+        0.205751,
+        0.136521
+      ]
+    },
+    "train_rgb_per_class": {
+      "cataract": {
+        "mean": [
+          0.360963,
+          0.26085,
+          0.145544
+        ],
+        "std": [
+          0.312784,
+          0.243431,
+          0.158192
+        ]
+      },
+      "diabetic_retinopathy": {
+        "mean": [
+          0.314293,
+          0.198352,
+          0.090269
+        ],
+        "std": [
+          0.307378,
+          0.205993,
+          0.125658
+        ]
+      },
+      "glaucoma": {
+        "mean": [
+          0.328674,
+          0.211419,
+          0.136103
+        ],
+        "std": [
+          0.28367,
+          0.196037,
+          0.150327
+        ]
+      },
+      "normal": {
+        "mean": [
+          0.313171,
+          0.19766,
+          0.104354
+        ],
+        "std": [
+          0.299298,
+          0.202241,
+          0.132469
+        ]
+      }
+    },
+    "imagenet_reference_rgb": {
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    },
+    "class_weight_order": [
+      "cataract",
+      "diabetic_retinopathy",
+      "glaucoma",
+      "normal"
+    ],
+    "srs_label_order": [
+      "KATARAK",
+      "DR",
+      "GLAUKOMA",
+      "NORMAL"
+    ],
+    "cross_entropy_balanced_weights": [
+      3.932249,
+      0.955863,
+      1.630337,
+      0.479352
+    ],
+    "cross_entropy_balanced_by_class": {
+      "cataract": 3.932249,
+      "diabetic_retinopathy": 0.955863,
+      "glaucoma": 1.630337,
+      "normal": 0.479352
+    },
+    "cross_entropy_sqrt_smoothed_weights": [
+      1.608959,
+      0.793272,
+      1.036008,
+      0.561761
+    ]
+  },
+  "sanity_checks": {
+    "all_passed": true,
+    "total_rows_verified": 8618,
+    "check_1_missing_or_non_posix_files": 0,
+    "check_2_duplicate_filepaths": 0,
+    "check_3_patient_overlap_train_val": 0,
+    "check_3_patient_overlap_train_test": 0,
+    "check_3_patient_overlap_val_test": 0,
+    "check_4_sha256_overlap_train_val": 0,
+    "check_4_sha256_overlap_train_test": 0,
+    "check_4_sha256_overlap_val_test": 0,
+    "check_4b_strict_near_dup_cross_split": 0,
+    "check_5_backend_db_contract_mismatches": 0,
+    "check_6_val_test_external_contamination": 0
+  },
+  "curation_details": {
+    "oia_odir": {
+      "total_scanned": 10000,
+      "identified_non_fundus_5_count": 5,
+      "identified_non_fundus_5_files": [
+        {
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/1706_left.jpg",
+          "split": "Training Set",
+          "notes": "kw=anterior segment image"
+        },
+        {
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/1710_right.jpg",
+          "split": "Training Set",
+          "notes": "kw=anterior segment image"
+        },
+        {
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/4580_left.jpg",
+          "split": "Training Set",
+          "notes": "kw=no fundus image"
+        },
+        {
+          "filepath": "datasets/OIA-ODIR/Off-site Test Set/Images/1257_left.jpg",
+          "split": "Off-site Test Set",
+          "notes": "kw=anterior segment image"
+        },
+        {
+          "filepath": "datasets/OIA-ODIR/Off-site Test Set/Images/1322_right.jpg",
+          "split": "Off-site Test Set",
+          "notes": "kw=anterior segment image"
+        }
+      ],
+      "identified_preprocessed_16_count": 16,
+      "identified_preprocessed_16_missing": [],
+      "identified_preprocessed_16_files": [
+        {
+          "filename": "2174_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2174_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2175_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2175_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2176_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2176_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2177_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2177_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "normal",
+          "notes": "kw=normal fundus，lens dust; official_preprocessed_16"
+        },
+        {
+          "filename": "2177_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2177_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2178_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2178_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2179_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2179_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2179_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2179_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2180_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2180_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2180_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2180_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2181_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2181_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2181_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2181_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2182_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2182_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2182_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2182_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "cataract",
+          "notes": "kw=cataract; official_preprocessed_16"
+        },
+        {
+          "filename": "2957_left.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2957_left.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "normal",
+          "notes": "kw=normal fundus; official_preprocessed_16"
+        },
+        {
+          "filename": "2957_right.jpg",
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/2957_right.jpg",
+          "split": "Training Set",
+          "label_scope": "srs_clean",
+          "canonical_srs": "normal",
+          "notes": "kw=normal fundus; official_preprocessed_16"
+        }
+      ],
+      "excluded_by_split_and_reason": {
+        "Off-site Test Set": {
+          "other_disease": 223,
+          "comorbidity": 64,
+          "non_fundus_meta": 2
+        },
+        "On-site Test Set": {
+          "comorbidity": 117,
+          "other_disease": 527
+        },
+        "Training Set": {
+          "comorbidity": 473,
+          "other_disease": 1514,
+          "non_fundus_meta": 3,
+          "official_preprocessed_16": 16
+        }
+      },
+      "strict_leak_train_to_test_excluded_count": 11,
+      "strict_leak_train_to_test_examples": [
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/112_right.jpg",
+          "train_class": "cataract",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/2303_right.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:cataract",
+          "match_kind": "strict_near_dup",
+          "hamming": 3,
+          "grad_r": 0.9198,
+          "rgb_r": 0.9768,
+          "mae": 0.0602
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/279_right.jpg",
+          "train_class": "normal",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/1903_right.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:normal",
+          "match_kind": "strict_near_dup",
+          "hamming": 3,
+          "grad_r": 0.9435,
+          "rgb_r": 0.9783,
+          "mae": 0.0451
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/948_left.jpg",
+          "train_class": "diabetic_retinopathy",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/3845_left.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:normal",
+          "match_kind": "strict_near_dup",
+          "hamming": 2,
+          "grad_r": 0.9029,
+          "rgb_r": 0.9824,
+          "mae": 0.0511
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/1101_right.jpg",
+          "train_class": "cataract",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/3918_right.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:normal",
+          "match_kind": "strict_near_dup",
+          "hamming": 4,
+          "grad_r": 0.908,
+          "rgb_r": 0.9852,
+          "mae": 0.185
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/2105_left.jpg",
+          "train_class": "cataract",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/1842_left.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "other_disease:other",
+          "match_kind": "strict_near_dup",
+          "hamming": 3,
+          "grad_r": 0.9312,
+          "rgb_r": 0.9752,
+          "mae": 0.1421
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/2151_right.jpg",
+          "train_class": "cataract",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/2285_left.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:cataract",
+          "match_kind": "strict_near_dup",
+          "hamming": 4,
+          "grad_r": 0.9807,
+          "rgb_r": 0.972,
+          "mae": 0.1278
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/2169_left.jpg",
+          "train_class": "cataract",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/2324_left.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:cataract",
+          "match_kind": "strict_near_dup",
+          "hamming": 4,
+          "grad_r": 0.9337,
+          "rgb_r": 0.98,
+          "mae": 0.2779
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/2453_right.jpg",
+          "train_class": "normal",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/2309_right.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:cataract",
+          "match_kind": "strict_near_dup",
+          "hamming": 2,
+          "grad_r": 0.9188,
+          "rgb_r": 0.9725,
+          "mae": 0.0521
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/2457_right.jpg",
+          "train_class": "normal",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/3918_right.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:normal",
+          "match_kind": "strict_near_dup",
+          "hamming": 0,
+          "grad_r": 0.9702,
+          "rgb_r": 0.9986,
+          "mae": 0.0162
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/3164_right.jpg",
+          "train_class": "normal",
+          "matched_test_filepath": "datasets/OIA-ODIR/Off-site Test Set/Images/3540_right.jpg",
+          "matched_test_split": "Off-site Test Set",
+          "matched_test_label": "srs_clean:normal",
+          "match_kind": "strict_near_dup",
+          "hamming": 1,
+          "grad_r": 0.9626,
+          "rgb_r": 0.9961,
+          "mae": 0.0877
+        },
+        {
+          "dropped_train_filepath": "datasets/OIA-ODIR/Training Set/Images/4480_right.jpg",
+          "train_class": "diabetic_retinopathy",
+          "matched_test_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/4878_right.jpg",
+          "matched_test_split": "On-site Test Set",
+          "matched_test_label": "srs_clean:diabetic_retinopathy",
+          "match_kind": "strict_near_dup",
+          "hamming": 1,
+          "grad_r": 0.9741,
+          "rgb_r": 0.9969,
+          "mae": 0.016
+        }
+      ],
+      "intra_training_conflict_excluded_count": 2,
+      "intra_training_conflict_examples": [
+        {
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/26_left.jpg",
+          "class_name": "diabetic_retinopathy",
+          "cluster_classes": [
+            "diabetic_retinopathy",
+            "normal"
+          ],
+          "cluster_size": 2
+        },
+        {
+          "filepath": "datasets/OIA-ODIR/Training Set/Images/3288_left.jpg",
+          "class_name": "normal",
+          "cluster_classes": [
+            "diabetic_retinopathy",
+            "normal"
+          ],
+          "cluster_size": 2
+        }
+      ],
+      "intra_training_redundant_excluded_count": 5,
+      "intra_training_redundant_examples": [
+        {
+          "dropped_filepath": "datasets/OIA-ODIR/Training Set/Images/2183_left.jpg",
+          "kept_filepath": "datasets/OIA-ODIR/Training Set/Images/2140_left.jpg",
+          "class_name": "cataract",
+          "cluster_size": 2
+        },
+        {
+          "dropped_filepath": "datasets/OIA-ODIR/Training Set/Images/3047_left.jpg",
+          "kept_filepath": "datasets/OIA-ODIR/Training Set/Images/2365_left.jpg",
+          "class_name": "normal",
+          "cluster_size": 2
+        },
+        {
+          "dropped_filepath": "datasets/OIA-ODIR/Training Set/Images/3185_left.jpg",
+          "kept_filepath": "datasets/OIA-ODIR/Training Set/Images/2487_left.jpg",
+          "class_name": "normal",
+          "cluster_size": 2
+        },
+        {
+          "dropped_filepath": "datasets/OIA-ODIR/Training Set/Images/4459_left.jpg",
+          "kept_filepath": "datasets/OIA-ODIR/Training Set/Images/3321_left.jpg",
+          "class_name": "normal",
+          "cluster_size": 2
+        },
+        {
+          "dropped_filepath": "datasets/OIA-ODIR/Training Set/Images/668_right.jpg",
+          "kept_filepath": "datasets/OIA-ODIR/Training Set/Images/398_right.jpg",
+          "class_name": "diabetic_retinopathy",
+          "cluster_size": 2
+        }
+      ],
+      "training_patients_total": 2897,
+      "train_patients_count": 2462,
+      "val_patients_count": 435,
+      "kept_train_images": 4229,
+      "kept_val_images": 747,
+      "kept_test_images": 2067
+    },
+    "csdi_main": {
+      "total_scanned": 187,
+      "excluded_acceptable_1_to_3_count": 28,
+      "excluded_residual_white_box_count": 6,
+      "excluded_residual_white_box_files": [
+        "datasets/CSDI-main/CSDI-main/original_images/DJD1.jpg",
+        "datasets/CSDI-main/CSDI-main/original_images/HJX1.jpg",
+        "datasets/CSDI-main/CSDI-main/original_images/HJX2.jpg",
+        "datasets/CSDI-main/CSDI-main/original_images/LSH1.jpg",
+        "datasets/CSDI-main/CSDI-main/original_images/LSH2.jpg",
+        "datasets/CSDI-main/CSDI-main/original_images/NSY1.jpg"
+      ],
+      "excluded_odir_strict_overlap_count": 0,
+      "excluded_odir_strict_overlap_files": [],
+      "intra_csdi_conflict_excluded_count": 0,
+      "intra_csdi_redundant_excluded_count": 12,
+      "kept_train_by_class": {
+        "cataract": 133,
+        "normal": 8
+      },
+      "kept_train_total": 141
+    },
+    "gunavenkatdoddi_kaggle": {
+      "total_scanned": 4217,
+      "excluded_non_hd_png_subsources": {
+        "odir_style_jpg": 1678,
+        "kaggle_offline_aug_jpg": 1240,
+        "eyepacs_dr_jpeg": 1098
+      },
+      "hd_png_overlap_excluded_breakdown": {
+        "sha256_vs_CSDI-main": 91,
+        "strict_near_dup_vs_CSDI-main": 2
+      },
+      "hd_png_overlap_examples": [
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_001.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_001.png",
+          "matched_label": "Mild [3,5)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_002.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_002.png",
+          "matched_label": "Mild [3,5)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_003.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_003.png",
+          "matched_label": "Mild [3,5)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_004.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_004.png",
+          "matched_label": "Mild [3,5)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_006.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_006.png",
+          "matched_label": "Moderate [5,7)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_007.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_007.png",
+          "matched_label": "Moderate [5,7)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_008.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_008.png",
+          "matched_label": "Acceptable [1,3)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_009.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_009.png",
+          "matched_label": "Acceptable [1,3)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_011.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_011.png",
+          "matched_label": "Acceptable [1,3)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_013.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_013.png",
+          "matched_label": "Moderate [5,7)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_014.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_014.png",
+          "matched_label": "Mild [3,5)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        },
+        {
+          "kaggle_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/cataract/cataract_015.png",
+          "matched_dataset": "CSDI-main",
+          "matched_filepath": "datasets/CSDI-main/CSDI-main/original_images/cataract_015.png",
+          "matched_label": "Moderate [5,7)",
+          "match_kind": "sha256",
+          "hamming": 0,
+          "grad_r": 1.0,
+          "rgb_r": 1.0
+        }
+      ],
+      "intra_png_conflict_excluded_count": 0,
+      "intra_png_redundant_excluded_count": 3,
+      "kept_train_by_class": {
+        "cataract": 9,
+        "glaucoma": 96
+      },
+      "kept_train_total": 105
+    },
+    "fd3611": {
+      "total_scanned": 3611,
+      "excluded_non_target_folders": {
+        "Media_Hazy": 464,
+        "Myopic_Retinopathy": 291,
+        "Optic_Disc_Disorder": 287
+      },
+      "excluded_csv_mismatch_by_folder": {
+        "Diabetic_Retinopathy": 20,
+        "Normal": 2
+      },
+      "excluded_cross_folder_duplicates_count": 1,
+      "excluded_cross_folder_duplicates_files": [
+        {
+          "filepath": "datasets/FD3611/FD3611/Normal/196920_left.png",
+          "folder": "Normal",
+          "conflicting_filepath": "datasets/FD3611/FD3611/Optic_Disc_Disorder/196920_left.png",
+          "conflicting_folder": "Optic_Disc_Disorder",
+          "match_kind": "sha256"
+        }
+      ],
+      "excluded_external_duplicates_count": 0,
+      "intra_fd3611_conflict_excluded_count": 0,
+      "intra_fd3611_redundant_excluded_count": 0,
+      "eligible_clean_dr_count": 329,
+      "eligible_clean_normal_count": 2217,
+      "eligible_clean_normal_patients": 1274,
+      "sampled_normal_patients": 232,
+      "sampled_normal_images": 400,
+      "kept_train_by_class": {
+        "diabetic_retinopathy": 329,
+        "normal": 400
+      },
+      "kept_train_total": 729
+    },
+    "eyepacs_airogs_light_v2": {
+      "total_scanned": 9540,
+      "excluded_nrg_total": 4770,
+      "rg_raw_total": 4770,
+      "excluded_rg_vs_nrg_strict_conflict_count": 2,
+      "excluded_rg_vs_nrg_examples": [
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-1361.jpg",
+          "nrg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/NRG/EyePACS-DEV-NRG-1124.jpg",
+          "match_kind": "strict_near_dup",
+          "hamming": 4,
+          "grad_r": 0.9144,
+          "rgb_r": 0.9735
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-TRAIN-RG-249.jpg",
+          "nrg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/NRG/EyePACS-DEV-NRG-1124.jpg",
+          "match_kind": "strict_near_dup",
+          "hamming": 4,
+          "grad_r": 0.9136,
+          "rgb_r": 0.9733
+        }
+      ],
+      "excluded_rg_vs_external_conservative_count": 101,
+      "excluded_rg_vs_external_by_dataset_split": {
+        "OIA-ODIR[Training Set]": 54,
+        "gunavenkatdoddi-kaggle[all]": 39,
+        "OIA-ODIR[On-site Test Set]": 6,
+        "OIA-ODIR[Off-site Test Set]": 2
+      },
+      "excluded_rg_vs_external_examples": [
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-1010.jpg",
+          "matched_dataset_split": "OIA-ODIR[Training Set]",
+          "matched_filepath": "datasets/OIA-ODIR/Training Set/Images/4308_left.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 1,
+          "grad_r": 0.7853,
+          "rgb_r": 0.9882,
+          "mae": 0.0322
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-1101.jpg",
+          "matched_dataset_split": "OIA-ODIR[Training Set]",
+          "matched_filepath": "datasets/OIA-ODIR/Training Set/Images/4045_left.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 4,
+          "grad_r": 0.6403,
+          "rgb_r": 0.9734,
+          "mae": 0.0338
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-1129.jpg",
+          "matched_dataset_split": "OIA-ODIR[Training Set]",
+          "matched_filepath": "datasets/OIA-ODIR/Training Set/Images/2971_right.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 2,
+          "grad_r": 0.7861,
+          "rgb_r": 0.9445,
+          "mae": 0.0308
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-1261.jpg",
+          "matched_dataset_split": "gunavenkatdoddi-kaggle[all]",
+          "matched_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/diabetic_retinopathy/11388_left.jpeg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 3,
+          "grad_r": 0.575,
+          "rgb_r": 0.9543,
+          "mae": 0.0332
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-1377.jpg",
+          "matched_dataset_split": "OIA-ODIR[On-site Test Set]",
+          "matched_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/3959_right.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 3,
+          "grad_r": 0.7109,
+          "rgb_r": 0.9711,
+          "mae": 0.0346
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-1412.jpg",
+          "matched_dataset_split": "OIA-ODIR[Training Set]",
+          "matched_filepath": "datasets/OIA-ODIR/Training Set/Images/4496_left.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 3,
+          "grad_r": 0.3172,
+          "rgb_r": 0.9486,
+          "mae": 0.0324
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-160.jpg",
+          "matched_dataset_split": "gunavenkatdoddi-kaggle[all]",
+          "matched_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/diabetic_retinopathy/1178_right.jpeg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 3,
+          "grad_r": 0.625,
+          "rgb_r": 0.9554,
+          "mae": 0.0284
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-194.jpg",
+          "matched_dataset_split": "gunavenkatdoddi-kaggle[all]",
+          "matched_filepath": "datasets/gunavenkatdoddi-kaggle/dataset/diabetic_retinopathy/10153_right.jpeg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 2,
+          "grad_r": 0.6065,
+          "rgb_r": 0.9803,
+          "mae": 0.0232
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-221.jpg",
+          "matched_dataset_split": "OIA-ODIR[Training Set]",
+          "matched_filepath": "datasets/OIA-ODIR/Training Set/Images/781_right.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 4,
+          "grad_r": 0.5669,
+          "rgb_r": 0.9822,
+          "mae": 0.0348
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-307.jpg",
+          "matched_dataset_split": "OIA-ODIR[Training Set]",
+          "matched_filepath": "datasets/OIA-ODIR/Training Set/Images/169_left.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 3,
+          "grad_r": 0.6755,
+          "rgb_r": 0.9802,
+          "mae": 0.0326
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-503.jpg",
+          "matched_dataset_split": "OIA-ODIR[Training Set]",
+          "matched_filepath": "datasets/OIA-ODIR/Training Set/Images/4572_left.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 4,
+          "grad_r": 0.7224,
+          "rgb_r": 0.9739,
+          "mae": 0.0342
+        },
+        {
+          "rg_filepath": "datasets/EyePACS-AIROGS-light-V2_Riley Kiefer/eyepac-light-v2-512-jpg/train/RG/EyePACS-DEV-RG-518.jpg",
+          "matched_dataset_split": "OIA-ODIR[On-site Test Set]",
+          "matched_filepath": "datasets/OIA-ODIR/On-site Test Set/Images/3858_right.jpg",
+          "match_kind": "conservative_near_dup",
+          "hamming": 4,
+          "grad_r": 0.5948,
+          "rgb_r": 0.9794,
+          "mae": 0.0322
+        }
+      ],
+      "excluded_rg_internal_redundant_count": 1475,
+      "eligible_unique_clean_rg_pool": 3192,
+      "eligible_pool_by_subsource": {
+        "EyePACS-DEV": 1467,
+        "EyePACS-TRAIN": 1725
+      },
+      "sampled_rg_by_subsource": {
+        "EyePACS-TRAIN": 300,
+        "EyePACS-DEV": 300
+      },
+      "kept_train_total": 600
+    }
+  }
+}

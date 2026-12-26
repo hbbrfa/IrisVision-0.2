@@ -1,0 +1,67 @@
+{
+  "trained_at": "2026-12-25T18:37:29",
+  "model_version": "ResNet50-tl-v2.1",
+  "architecture": "resnet50",
+  "checkpoint_sha256": "d6e7af76460caea185dd614d7eecd249ed94867204e2e1febb9557feb49bd515",
+  "pretrained_weights": "ResNet50_Weights.IMAGENET1K_V2",
+  "manifest_path": "experiments/common/dataset_manifest.csv",
+  "train_samples": 5804,
+  "val_samples": 747,
+  "total_parameters": 23516228,
+  "hyperparameters": {
+    "epochs_warmup": 4,
+    "epochs_finetune": 30,
+    "epochs_ran": 22,
+    "stopped_early": true,
+    "batch_size": 16,
+    "lr_warmup": 0.001,
+    "lr_backbone": 3e-05,
+    "lr_head": 0.0002,
+    "lr_finetune": 3e-05,
+    "weight_decay": 0.01,
+    "dropout": 0.3,
+    "optimizer": "AdamW(weight_decay=1e-02)",
+    "scheduler": "CosineAnnealingLR(eta_min=1e-6)",
+    "weight_mode": "balanced_capped",
+    "class_weights": [
+      1.414828,
+      0.806077,
+      1.374859,
+      0.404237
+    ],
+    "label_smoothing": 0.05,
+    "patience": 9,
+    "seed": 42,
+    "input_size": 320,
+    "use_fov_crop": true,
+    "fov_threshold": 12,
+    "augmentation": "RandomHorizontalFlip(0.5) + RandomAffine(deg=20, trans=0.05, scale=0.90..1.08, fill=0) + ColorJitter(0.15,0.15,0.10,0.02) [NO GaussianBlur]",
+    "normalize_mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "normalize_std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "hardware_and_runtime": {
+    "device": "cuda",
+    "gpu_name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "amp_mixed_precision": true,
+    "peak_vram_mb": 1845.67,
+    "total_training_seconds": 2432.38
+  },
+  "best_validation": {
+    "best_epoch": 13,
+    "best_train_macro_f1": 0.861481,
+    "best_val_macro_f1": 0.7204,
+    "overfitting_gap_at_best_epoch": 0.141081,
+    "best_val_acc": 0.759036,
+    "checkpoint_path": "experiments/runs/resnet50_v21/best_model.pt",
+    "checkpoint_size_mb": 90.0,
+    "checkpoint_sha256": "d6e7af76460caea185dd614d7eecd249ed94867204e2e1febb9557feb49bd515"
+  }
+}

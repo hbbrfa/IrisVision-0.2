@@ -1,0 +1,56 @@
+{
+  "trained_at": "2026-12-25T12:18:05",
+  "model_version": "MobileNetV2-tl-v2.0",
+  "architecture": "mobilenet_v2",
+  "pretrained_weights": "MobileNet_V2_Weights.IMAGENET1K_V2",
+  "manifest_path": "experiments/common/dataset_manifest.csv",
+  "train_samples": 5804,
+  "val_samples": 747,
+  "total_parameters": 2228996,
+  "hyperparameters": {
+    "epochs_warmup": 4,
+    "epochs_finetune": 25,
+    "epochs_ran": 20,
+    "stopped_early": true,
+    "batch_size": 32,
+    "lr_warmup": 0.001,
+    "lr_finetune": 0.0002,
+    "optimizer": "AdamW(weight_decay=1e-4)",
+    "scheduler": "CosineAnnealingLR(eta_min=1e-6)",
+    "weight_mode": "sqrt",
+    "class_weights": [
+      1.608959,
+      0.793272,
+      1.036008,
+      0.561761
+    ],
+    "label_smoothing": 0.05,
+    "patience": 8,
+    "seed": 42,
+    "input_size": 224,
+    "normalize_mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "normalize_std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "hardware_and_runtime": {
+    "device": "cuda",
+    "gpu_name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "amp_mixed_precision": true,
+    "peak_vram_mb": 1288.08,
+    "total_training_seconds": 1386.42
+  },
+  "best_validation": {
+    "best_epoch": 12,
+    "best_val_macro_f1": 0.628748,
+    "best_val_acc": 0.680054,
+    "checkpoint_path": "experiments/runs/mobilenetv2_v2/best_model.pt",
+    "checkpoint_size_mb": 8.73
+  }
+}

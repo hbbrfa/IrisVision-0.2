@@ -1,0 +1,757 @@
+{
+  "evaluated_at": "2026-12-26T12:50:05",
+  "model_version": "ResNet50-tl-v2.2",
+  "architecture": "resnet50",
+  "checkpoint_path": "experiments/runs/resnet50_v22/best_model.pt",
+  "checkpoint_sha256": "f7899675c7a18b3d502d5f0cbb8d67b2f9815132a65e90bb9f5965ec44f2b5f7",
+  "checkpoint_size_mb": 90.0,
+  "total_parameters": 23516228,
+  "use_tta": true,
+  "preprocessing_contract": {
+    "input_size": 384,
+    "use_fov_crop": true,
+    "fov_threshold": 12,
+    "use_circular_mask": true,
+    "circular_mask_ratio": 0.96,
+    "use_tta_2x": true,
+    "dropout": 0.3,
+    "normalize_mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "normalize_std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "best_epoch": 18,
+  "best_val_macro_f1": 0.689697,
+  "best_val_acc": 0.7751,
+  "gold_test_metrics": {
+    "test_samples": 2067,
+    "test_accuracy": 0.774069,
+    "macro_precision": 0.719521,
+    "macro_recall": 0.747422,
+    "macro_f1": 0.724749,
+    "weighted_precision": 0.781062,
+    "weighted_recall": 0.774069,
+    "weighted_f1": 0.771816,
+    "cataract_recall": 0.912698,
+    "dr_recall": 0.588235,
+    "glaucoma_recall": 0.628866,
+    "normal_recall": 0.859888,
+    "key_clinical_confusions": {
+      "normal_to_glaucoma_fp": 68,
+      "normal_to_dr_fp": 93,
+      "dr_to_normal_fn": 232,
+      "glaucoma_to_normal_fn": 33,
+      "cataract_to_normal_fn": 8
+    },
+    "srs_compliance": {
+      "target_accuracy_min": 0.85,
+      "meets_accuracy_85": false,
+      "target_stretch_accuracy_min": 0.9,
+      "meets_stretch_accuracy_90": false,
+      "target_pathological_recall_min": 0.8,
+      "target_glaucoma_recall_min": 0.8,
+      "meets_cataract_recall_80": true,
+      "meets_dr_recall_80": false,
+      "meets_glaucoma_recall_80": false,
+      "meets_all_pathological_recall_80": false
+    },
+    "triage_confidence_audit": {
+      "default_ambang_confidence": 0.5,
+      "mean_confidence": 0.718608,
+      "median_confidence": 0.71359,
+      "t4_low_confidence_count": 97,
+      "t4_low_confidence_rate": 0.046928,
+      "prob_sum_min": 1.0,
+      "prob_sum_max": 1.0
+    },
+    "per_class": {
+      "KATARAK": {
+        "class_idx": 0,
+        "class_name": "cataract",
+        "precision": 0.864662,
+        "recall": 0.912698,
+        "f1": 0.888031,
+        "support": 126
+      },
+      "DR": {
+        "class_idx": 1,
+        "class_name": "diabetic_retinopathy",
+        "precision": 0.786517,
+        "recall": 0.588235,
+        "f1": 0.673077,
+        "support": 595
+      },
+      "GLAUKOMA": {
+        "class_idx": 2,
+        "class_name": "glaucoma",
+        "precision": 0.429577,
+        "recall": 0.628866,
+        "f1": 0.51046,
+        "support": 97
+      },
+      "NORMAL": {
+        "class_idx": 3,
+        "class_name": "normal",
+        "precision": 0.797327,
+        "recall": 0.859888,
+        "f1": 0.827427,
+        "support": 1249
+      }
+    },
+    "subsplit_breakdown": {
+      "Off-site Test Set": {
+        "samples": 711,
+        "accuracy": 0.770745,
+        "macro_f1": 0.704277
+      },
+      "On-site Test Set": {
+        "samples": 1356,
+        "accuracy": 0.775811,
+        "macro_f1": 0.73593
+      }
+    },
+    "confusion_matrix": {
+      "labels_srs": [
+        "KATARAK",
+        "DR",
+        "GLAUKOMA",
+        "NORMAL"
+      ],
+      "counts": [
+        [
+          115,
+          0,
+          3,
+          8
+        ],
+        [
+          3,
+          350,
+          10,
+          232
+        ],
+        [
+          1,
+          2,
+          61,
+          33
+        ],
+        [
+          14,
+          93,
+          68,
+          1074
+        ]
+      ],
+      "row_normalized": [
+        [
+          0.912698,
+          0.0,
+          0.02381,
+          0.063492
+        ],
+        [
+          0.005042,
+          0.588235,
+          0.016807,
+          0.389916
+        ],
+        [
+          0.010309,
+          0.020619,
+          0.628866,
+          0.340206
+        ],
+        [
+          0.011209,
+          0.07446,
+          0.054444,
+          0.859888
+        ]
+      ]
+    }
+  },
+  "val_calibration": {
+    "calibrated_exclusively_on_split": "val",
+    "val_samples": 747,
+    "test_split_accessed_during_calibration": false,
+    "alpha_bounds": [
+      0.5,
+      3.0
+    ],
+    "neutral_fallback_used": false,
+    "guardrails": {
+      "min_val_normal_recall": 0.75,
+      "min_val_glaucoma_precision": 0.4,
+      "achieved_val_normal_recall": 0.847312,
+      "achieved_val_glaucoma_precision": 0.463415
+    },
+    "alpha_vector": [
+      0.86,
+      1.28,
+      1.14,
+      1.0
+    ],
+    "alpha_by_srs_label": {
+      "KATARAK": 0.86,
+      "DR": 1.28,
+      "GLAUKOMA": 1.14,
+      "NORMAL": 1.0
+    },
+    "val_raw_summary": {
+      "val_accuracy": 0.789826,
+      "val_macro_f1": 0.718834,
+      "cataract_recall": 0.853659,
+      "dr_recall": 0.605769,
+      "glaucoma_recall": 0.515152,
+      "normal_recall": 0.886022,
+      "glaucoma_precision": 0.472222,
+      "t4_low_confidence_rate": 0.040161
+    },
+    "val_calibrated_summary": {
+      "val_accuracy": 0.783133,
+      "val_macro_f1": 0.728368,
+      "cataract_recall": 0.853659,
+      "dr_recall": 0.658654,
+      "glaucoma_recall": 0.575758,
+      "normal_recall": 0.847312,
+      "glaucoma_precision": 0.463415,
+      "t4_low_confidence_rate": 0.045515
+    },
+    "used_tta_2x": true
+  },
+  "gold_test_metrics_val_calibrated": {
+    "test_samples": 2067,
+    "test_accuracy": 0.764877,
+    "macro_precision": 0.707427,
+    "macro_recall": 0.753476,
+    "macro_f1": 0.723659,
+    "weighted_precision": 0.772473,
+    "weighted_recall": 0.764877,
+    "weighted_f1": 0.766898,
+    "cataract_recall": 0.912698,
+    "dr_recall": 0.645378,
+    "glaucoma_recall": 0.639175,
+    "normal_recall": 0.816653,
+    "key_clinical_confusions": {
+      "normal_to_glaucoma_fp": 73,
+      "normal_to_dr_fp": 145,
+      "dr_to_normal_fn": 195,
+      "glaucoma_to_normal_fn": 30,
+      "cataract_to_normal_fn": 8
+    },
+    "srs_compliance": {
+      "target_accuracy_min": 0.85,
+      "meets_accuracy_85": false,
+      "target_stretch_accuracy_min": 0.9,
+      "meets_stretch_accuracy_90": false,
+      "target_pathological_recall_min": 0.8,
+      "target_glaucoma_recall_min": 0.8,
+      "meets_cataract_recall_80": true,
+      "meets_dr_recall_80": false,
+      "meets_glaucoma_recall_80": false,
+      "meets_all_pathological_recall_80": false
+    },
+    "triage_confidence_audit": {
+      "default_ambang_confidence": 0.5,
+      "mean_confidence": 0.700465,
+      "median_confidence": 0.685246,
+      "t4_low_confidence_count": 111,
+      "t4_low_confidence_rate": 0.053701,
+      "prob_sum_min": 1.0,
+      "prob_sum_max": 1.0
+    },
+    "per_class": {
+      "KATARAK": {
+        "class_idx": 0,
+        "class_name": "cataract",
+        "precision": 0.884615,
+        "recall": 0.912698,
+        "f1": 0.898438,
+        "support": 126
+      },
+      "DR": {
+        "class_idx": 1,
+        "class_name": "diabetic_retinopathy",
+        "precision": 0.72045,
+        "recall": 0.645378,
+        "f1": 0.680851,
+        "support": 595
+      },
+      "GLAUKOMA": {
+        "class_idx": 2,
+        "class_name": "glaucoma",
+        "precision": 0.410596,
+        "recall": 0.639175,
+        "f1": 0.5,
+        "support": 97
+      },
+      "NORMAL": {
+        "class_idx": 3,
+        "class_name": "normal",
+        "precision": 0.814046,
+        "recall": 0.816653,
+        "f1": 0.815348,
+        "support": 1249
+      }
+    },
+    "subsplit_breakdown": {
+      "Off-site Test Set": {
+        "samples": 711,
+        "accuracy": 0.76512,
+        "macro_f1": 0.71
+      },
+      "On-site Test Set": {
+        "samples": 1356,
+        "accuracy": 0.764749,
+        "macro_f1": 0.731333
+      }
+    },
+    "confusion_matrix": {
+      "labels_srs": [
+        "KATARAK",
+        "DR",
+        "GLAUKOMA",
+        "NORMAL"
+      ],
+      "counts": [
+        [
+          115,
+          0,
+          3,
+          8
+        ],
+        [
+          3,
+          384,
+          13,
+          195
+        ],
+        [
+          1,
+          4,
+          62,
+          30
+        ],
+        [
+          11,
+          145,
+          73,
+          1020
+        ]
+      ],
+      "row_normalized": [
+        [
+          0.912698,
+          0.0,
+          0.02381,
+          0.063492
+        ],
+        [
+          0.005042,
+          0.645378,
+          0.021849,
+          0.327731
+        ],
+        [
+          0.010309,
+          0.041237,
+          0.639175,
+          0.309278
+        ],
+        [
+          0.008807,
+          0.116093,
+          0.058447,
+          0.816653
+        ]
+      ]
+    }
+  },
+  "cpu_gradcam_latency": {
+    "device": "cpu",
+    "input_size": 384,
+    "includes_fov_crop": true,
+    "includes_circular_mask": true,
+    "includes_tta_2x": true,
+    "includes_gradcam_and_overlay": true,
+    "includes_png_encode": true,
+    "num_samples": 20,
+    "mean_ms": 490.5,
+    "median_ms": 470.86,
+    "p95_ms": 615.94,
+    "min_ms": 426.65,
+    "max_ms": 649.9,
+    "srs_max_latency_ms": 5000.0,
+    "meets_srs_latency_5000ms": true
+  },
+  "artifacts": {
+    "confusion_matrix_png": "experiments/runs/resnet50_v22/confusion_matrix.png",
+    "confusion_matrix_calibrated_png": "experiments/runs/resnet50_v22/confusion_matrix_calibrated.png",
+    "gradcam_grid_png": "experiments/runs/resnet50_v22/gradcam_grid.png",
+    "gradcam_samples_count": 20
+  },
+  "evaluation_elapsed_seconds": 120.02,
+  "tta_ablation": {
+    "tta_enabled_as_primary": true,
+    "tta_mode": "2x_horizontal_flip_prob_average",
+    "raw_delta_tta_minus_no_tta": {
+      "test_accuracy_pp": 0.5322,
+      "macro_f1_pp": 0.557,
+      "cataract_recall_pp": 0.0,
+      "dr_recall_pp": 0.6722,
+      "glaucoma_recall_pp": 1.0309,
+      "normal_recall_pp": 0.4804
+    },
+    "val_calibration_no_tta": {
+      "calibrated_exclusively_on_split": "val",
+      "val_samples": 747,
+      "test_split_accessed_during_calibration": false,
+      "alpha_bounds": [
+        0.5,
+        3.0
+      ],
+      "neutral_fallback_used": false,
+      "guardrails": {
+        "min_val_normal_recall": 0.75,
+        "min_val_glaucoma_precision": 0.4,
+        "achieved_val_normal_recall": 0.75914,
+        "achieved_val_glaucoma_precision": 0.409091
+      },
+      "alpha_vector": [
+        0.72,
+        1.58,
+        1.28,
+        1.0
+      ],
+      "alpha_by_srs_label": {
+        "KATARAK": 0.72,
+        "DR": 1.58,
+        "GLAUKOMA": 1.28,
+        "NORMAL": 1.0
+      },
+      "val_raw_summary": {
+        "val_accuracy": 0.7751,
+        "val_macro_f1": 0.687919,
+        "cataract_recall": 0.853659,
+        "dr_recall": 0.615385,
+        "glaucoma_recall": 0.424242,
+        "normal_recall": 0.864516,
+        "glaucoma_precision": 0.368421,
+        "t4_low_confidence_rate": 0.028112
+      },
+      "val_calibrated_summary": {
+        "val_accuracy": 0.741633,
+        "val_macro_f1": 0.70175,
+        "cataract_recall": 0.853659,
+        "dr_recall": 0.711538,
+        "glaucoma_recall": 0.545455,
+        "normal_recall": 0.75914,
+        "glaucoma_precision": 0.409091,
+        "t4_low_confidence_rate": 0.058902
+      }
+    }
+  },
+  "gold_test_metrics_no_tta": {
+    "test_samples": 2067,
+    "test_accuracy": 0.768747,
+    "macro_precision": 0.712978,
+    "macro_recall": 0.741963,
+    "macro_f1": 0.719179,
+    "weighted_precision": 0.774751,
+    "weighted_recall": 0.768747,
+    "weighted_f1": 0.766459,
+    "cataract_recall": 0.912698,
+    "dr_recall": 0.581513,
+    "glaucoma_recall": 0.618557,
+    "normal_recall": 0.855084,
+    "key_clinical_confusions": {
+      "normal_to_glaucoma_fp": 67,
+      "normal_to_dr_fp": 100,
+      "dr_to_normal_fn": 234,
+      "glaucoma_to_normal_fn": 32,
+      "cataract_to_normal_fn": 8
+    },
+    "srs_compliance": {
+      "target_accuracy_min": 0.85,
+      "meets_accuracy_85": false,
+      "target_stretch_accuracy_min": 0.9,
+      "meets_stretch_accuracy_90": false,
+      "target_pathological_recall_min": 0.8,
+      "target_glaucoma_recall_min": 0.8,
+      "meets_cataract_recall_80": true,
+      "meets_dr_recall_80": false,
+      "meets_glaucoma_recall_80": false,
+      "meets_all_pathological_recall_80": false
+    },
+    "triage_confidence_audit": {
+      "default_ambang_confidence": 0.5,
+      "mean_confidence": 0.725231,
+      "median_confidence": 0.720178,
+      "t4_low_confidence_count": 77,
+      "t4_low_confidence_rate": 0.037252,
+      "prob_sum_min": 1.0,
+      "prob_sum_max": 1.0
+    },
+    "per_class": {
+      "KATARAK": {
+        "class_idx": 0,
+        "class_name": "cataract",
+        "precision": 0.864662,
+        "recall": 0.912698,
+        "f1": 0.888031,
+        "support": 126
+      },
+      "DR": {
+        "class_idx": 1,
+        "class_name": "diabetic_retinopathy",
+        "precision": 0.768889,
+        "recall": 0.581513,
+        "f1": 0.662201,
+        "support": 595
+      },
+      "GLAUKOMA": {
+        "class_idx": 2,
+        "class_name": "glaucoma",
+        "precision": 0.422535,
+        "recall": 0.618557,
+        "f1": 0.502092,
+        "support": 97
+      },
+      "NORMAL": {
+        "class_idx": 3,
+        "class_name": "normal",
+        "precision": 0.795827,
+        "recall": 0.855084,
+        "f1": 0.824392,
+        "support": 1249
+      }
+    },
+    "subsplit_breakdown": {
+      "Off-site Test Set": {
+        "samples": 711,
+        "accuracy": 0.776371,
+        "macro_f1": 0.714386
+      },
+      "On-site Test Set": {
+        "samples": 1356,
+        "accuracy": 0.764749,
+        "macro_f1": 0.721628
+      }
+    },
+    "confusion_matrix": {
+      "labels_srs": [
+        "KATARAK",
+        "DR",
+        "GLAUKOMA",
+        "NORMAL"
+      ],
+      "counts": [
+        [
+          115,
+          0,
+          3,
+          8
+        ],
+        [
+          3,
+          346,
+          12,
+          234
+        ],
+        [
+          1,
+          4,
+          60,
+          32
+        ],
+        [
+          14,
+          100,
+          67,
+          1068
+        ]
+      ],
+      "row_normalized": [
+        [
+          0.912698,
+          0.0,
+          0.02381,
+          0.063492
+        ],
+        [
+          0.005042,
+          0.581513,
+          0.020168,
+          0.393277
+        ],
+        [
+          0.010309,
+          0.041237,
+          0.618557,
+          0.329897
+        ],
+        [
+          0.011209,
+          0.080064,
+          0.053643,
+          0.855084
+        ]
+      ]
+    }
+  },
+  "gold_test_metrics_no_tta_val_calibrated": {
+    "test_samples": 2067,
+    "test_accuracy": 0.72956,
+    "macro_precision": 0.681597,
+    "macro_recall": 0.741237,
+    "macro_f1": 0.702338,
+    "weighted_precision": 0.748757,
+    "weighted_recall": 0.72956,
+    "weighted_f1": 0.735958,
+    "cataract_recall": 0.896825,
+    "dr_recall": 0.690756,
+    "glaucoma_recall": 0.639175,
+    "normal_recall": 0.738191,
+    "key_clinical_confusions": {
+      "normal_to_glaucoma_fp": 83,
+      "normal_to_dr_fp": 234,
+      "dr_to_normal_fn": 169,
+      "glaucoma_to_normal_fn": 28,
+      "cataract_to_normal_fn": 7
+    },
+    "srs_compliance": {
+      "target_accuracy_min": 0.85,
+      "meets_accuracy_85": false,
+      "target_stretch_accuracy_min": 0.9,
+      "meets_stretch_accuracy_90": false,
+      "target_pathological_recall_min": 0.8,
+      "target_glaucoma_recall_min": 0.8,
+      "meets_cataract_recall_80": true,
+      "meets_dr_recall_80": false,
+      "meets_glaucoma_recall_80": false,
+      "meets_all_pathological_recall_80": false
+    },
+    "triage_confidence_audit": {
+      "default_ambang_confidence": 0.5,
+      "mean_confidence": 0.695092,
+      "median_confidence": 0.67513,
+      "t4_low_confidence_count": 139,
+      "t4_low_confidence_rate": 0.067247,
+      "prob_sum_min": 1.0,
+      "prob_sum_max": 1.0
+    },
+    "per_class": {
+      "KATARAK": {
+        "class_idx": 0,
+        "class_name": "cataract",
+        "precision": 0.896825,
+        "recall": 0.896825,
+        "f1": 0.896825,
+        "support": 126
+      },
+      "DR": {
+        "class_idx": 1,
+        "class_name": "diabetic_retinopathy",
+        "precision": 0.630368,
+        "recall": 0.690756,
+        "f1": 0.659182,
+        "support": 595
+      },
+      "GLAUKOMA": {
+        "class_idx": 2,
+        "class_name": "glaucoma",
+        "precision": 0.380368,
+        "recall": 0.639175,
+        "f1": 0.476923,
+        "support": 97
+      },
+      "NORMAL": {
+        "class_idx": 3,
+        "class_name": "normal",
+        "precision": 0.818828,
+        "recall": 0.738191,
+        "f1": 0.776421,
+        "support": 1249
+      }
+    },
+    "subsplit_breakdown": {
+      "Off-site Test Set": {
+        "samples": 711,
+        "accuracy": 0.728551,
+        "macro_f1": 0.687125
+      },
+      "On-site Test Set": {
+        "samples": 1356,
+        "accuracy": 0.730088,
+        "macro_f1": 0.710562
+      }
+    },
+    "confusion_matrix": {
+      "labels_srs": [
+        "KATARAK",
+        "DR",
+        "GLAUKOMA",
+        "NORMAL"
+      ],
+      "counts": [
+        [
+          113,
+          1,
+          5,
+          7
+        ],
+        [
+          2,
+          411,
+          13,
+          169
+        ],
+        [
+          1,
+          6,
+          62,
+          28
+        ],
+        [
+          10,
+          234,
+          83,
+          922
+        ]
+      ],
+      "row_normalized": [
+        [
+          0.896825,
+          0.007937,
+          0.039683,
+          0.055556
+        ],
+        [
+          0.003361,
+          0.690756,
+          0.021849,
+          0.284034
+        ],
+        [
+          0.010309,
+          0.061856,
+          0.639175,
+          0.28866
+        ],
+        [
+          0.008006,
+          0.18735,
+          0.066453,
+          0.738191
+        ]
+      ]
+    }
+  }
+}

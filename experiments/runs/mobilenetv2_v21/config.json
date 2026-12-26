@@ -1,0 +1,67 @@
+{
+  "trained_at": "2026-12-25T17:49:54",
+  "model_version": "MobileNetV2-tl-v2.1",
+  "architecture": "mobilenet_v2",
+  "checkpoint_sha256": "ae18f818c1f2b7f25763f225c1a8af4d1a2631b434efc84649cd42ffa146d433",
+  "pretrained_weights": "MobileNet_V2_Weights.IMAGENET1K_V2",
+  "manifest_path": "experiments/common/dataset_manifest.csv",
+  "train_samples": 5804,
+  "val_samples": 747,
+  "total_parameters": 2228996,
+  "hyperparameters": {
+    "epochs_warmup": 4,
+    "epochs_finetune": 30,
+    "epochs_ran": 34,
+    "stopped_early": true,
+    "batch_size": 24,
+    "lr_warmup": 0.001,
+    "lr_backbone": 5e-05,
+    "lr_head": 0.0003,
+    "lr_finetune": 5e-05,
+    "weight_decay": 0.01,
+    "dropout": 0.3,
+    "optimizer": "AdamW(weight_decay=1e-02)",
+    "scheduler": "CosineAnnealingLR(eta_min=1e-6)",
+    "weight_mode": "balanced_capped",
+    "class_weights": [
+      1.414828,
+      0.806077,
+      1.374859,
+      0.404237
+    ],
+    "label_smoothing": 0.05,
+    "patience": 9,
+    "seed": 42,
+    "input_size": 320,
+    "use_fov_crop": true,
+    "fov_threshold": 12,
+    "augmentation": "RandomHorizontalFlip(0.5) + RandomAffine(deg=20, trans=0.05, scale=0.90..1.08, fill=0) + ColorJitter(0.15,0.15,0.10,0.02) [NO GaussianBlur]",
+    "normalize_mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "normalize_std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "hardware_and_runtime": {
+    "device": "cuda",
+    "gpu_name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "amp_mixed_precision": true,
+    "peak_vram_mb": 1932.71,
+    "total_training_seconds": 4233.86
+  },
+  "best_validation": {
+    "best_epoch": 25,
+    "best_train_macro_f1": 0.852261,
+    "best_val_macro_f1": 0.691198,
+    "overfitting_gap_at_best_epoch": 0.161063,
+    "best_val_acc": 0.725569,
+    "checkpoint_path": "experiments/runs/mobilenetv2_v21/best_model.pt",
+    "checkpoint_size_mb": 8.73,
+    "checkpoint_sha256": "ae18f818c1f2b7f25763f225c1a8af4d1a2631b434efc84649cd42ffa146d433"
+  }
+}

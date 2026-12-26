@@ -8,3 +8,4 @@ frontend/dist/
 *.db
 .pytest_cache/
 datasets/
+experiments/runs/**/*.pt
